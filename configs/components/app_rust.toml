@@ -1,0 +1,16 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+[component]
+id = "app_rust"
+role = "app"
+repo_url = "https://github.com/optifi-org/app.rust.git"
+default_ref = "main"
+local_path = "../../app/rust"
+driver = "cargo"
+supported_os = ["linux", "windows"]
+
+[artifacts]
+linux = ["target/release/optifi-app-rust"]
+windows = ["target/release/optifi-app-rust.exe"]

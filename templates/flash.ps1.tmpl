@@ -1,0 +1,28 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+param(
+    [string]$Port = $env:OPTIFI_UART_PORT
+)
+
+$ErrorActionPreference = "Stop"
+$BundleDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
+$FirmwareBin = Join-Path $BundleDir "firmware\${FIRMWARE_BIN_NAME}"
+$Baud = "${BAUD_RATE}"
+
+if ([string]::IsNullOrWhiteSpace($Port)) {
+    $Ports = [System.IO.Ports.SerialPort]::GetPortNames()
+    if ($Ports.Count -gt 0) {
+        $Port = $Ports[0]
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($Port)) {
+    Write-Error "[FLASH] No COM port detected. Usage: .\scripts\flash.ps1 -Port COM3"
+    exit 1
+}
+
+Write-Host "[FLASH] Flashing ${SERIES_DISPLAY} ($FirmwareBin) to $Port @ $Baud..." -ForegroundColor Cyan
+python -m esptool --chip esp32s3 --port $Port --baud $Baud write_flash -z 0x0 $FirmwareBin
+Write-Host "[FLASH] Complete." -ForegroundColor Green

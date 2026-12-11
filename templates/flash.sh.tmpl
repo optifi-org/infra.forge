@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+set -euo pipefail
+
+BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FIRMWARE_BIN="$BUNDLE_DIR/firmware/${FIRMWARE_BIN_NAME}"
+PORT="${1:-${OPTIFI_UART_PORT:-}}"
+BAUD="${BAUD_RATE}"
+
+if [ -z "$PORT" ]; then
+  for candidate in /dev/ttyUSB0 /dev/ttyACM0; do
+    if [ -e "$candidate" ]; then
+      PORT="$candidate"
+      break
+    fi
+  done
+fi
+
+if [ -z "$PORT" ]; then
+  echo "[FLASH] ERROR: No serial port found. Usage: ./scripts/flash.sh /dev/ttyUSB0"
+  exit 1
+fi
+
+echo "[FLASH] Flashing ${SERIES_DISPLAY} ($FIRMWARE_BIN) to $PORT @ ${BAUD}..."
+if command -v esptool.py >/dev/null 2>&1; then
+  esptool.py --chip esp32s3 --port "$PORT" --baud "$BAUD" write_flash -z 0x0 "$FIRMWARE_BIN"
+else
+  python3 -m esptool --chip esp32s3 --port "$PORT" --baud "$BAUD" write_flash -z 0x0 "$FIRMWARE_BIN"
+fi
+echo "[FLASH] Complete."

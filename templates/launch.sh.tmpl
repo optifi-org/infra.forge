@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+set -euo pipefail
+
+BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SESSION_ID="$(date +%Y%m%d-%H%M%S)"
+LOG_DIR="$BUNDLE_DIR/logs/${SERIES_NAME}-$SESSION_ID"
+mkdir -p "$LOG_DIR"
+
+ENGINE_BIN="$BUNDLE_DIR/host/${ENGINE_BIN_NAME}"
+APP_BIN="$BUNDLE_DIR/host/${APP_BIN_NAME}"
+UART_PORT="${1:-${OPTIFI_UART_PORT:-}}"
+
+ENGINE_PID=""
+UART_PID=""
+
+cleanup() {
+  echo "[LAUNCH] Shutting down..."
+  if [ -n "$ENGINE_PID" ]; then
+    sudo kill -INT "$ENGINE_PID" 2>/dev/null || true
+    wait "$ENGINE_PID" 2>/dev/null || true
+  fi
+  if [ -n "$UART_PID" ]; then
+    kill "$UART_PID" 2>/dev/null || true
+    wait "$UART_PID" 2>/dev/null || true
+  fi
+  echo "[LAUNCH] Logs saved in $LOG_DIR"
+}
+trap cleanup EXIT INT TERM
+
+if [ -n "$UART_PORT" ] && [ -e "$UART_PORT" ]; then
+  echo "[LAUNCH] Capturing ESP32-S3 UART logs from $UART_PORT -> $LOG_DIR/firmware-uart.log"
+  stdbuf -oL cat "$UART_PORT" > "$LOG_DIR/firmware-uart.log" 2>&1 &
+  UART_PID=$!
+fi
+
+echo "[LAUNCH] Starting core/engine -> $LOG_DIR/engine.log"
+sudo "$ENGINE_BIN" > "$LOG_DIR/engine.log" 2>&1 &
+ENGINE_PID=$!
+
+for _ in $(seq 1 30); do
+  if [ -S "${IPC_PATH}" ]; then
+    break
+  fi
+  sleep 0.2
+done
+
+if [ -n "${APP_BIN_NAME}" ] && [ -x "$APP_BIN" ]; then
+  echo "[LAUNCH] Starting ${SERIES_DISPLAY} UI -> $LOG_DIR/app.log"
+  "$APP_BIN" > "$LOG_DIR/app.log" 2>&1
+else
+  echo "[LAUNCH] Headless mode (${SERIES_NAME}). Press Ctrl+C to stop."
+  wait "$ENGINE_PID"
+fi

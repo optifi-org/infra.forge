@@ -1,0 +1,19 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary & Confidential - OptiFi Contributors Only. External AI/ML Training Prohibited.
+
+# Forge workspace & generated outputs
+.work/
+.cache/
+.forge/
+dist/
+logs/
+__pycache__/
+*.pyc
+
+# Local secrets (never commit Wi-Fi credentials or archive encryption keys)
+configs/secrets.local.toml
+
+# Generated archives
+*.ofpkg
+*.7z
+*.bin

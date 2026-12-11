@@ -1,0 +1,40 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+param(
+    [string]$UartPort = $env:OPTIFI_UART_PORT
+)
+
+$ErrorActionPreference = "Stop"
+$BundleDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
+$SessionId = Get-Date -Format "yyyyMMdd-HHmmss"
+$LogDir = Join-Path $BundleDir "logs\${SERIES_NAME}-$SessionId"
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+
+$EngineBin = Join-Path $BundleDir "host\${ENGINE_BIN_NAME}"
+$AppBin = Join-Path $BundleDir "host\${APP_BIN_NAME}"
+
+$EngineLog = Join-Path $LogDir "engine.log"
+$EngineErr = Join-Path $LogDir "engine.err.log"
+$AppLog = Join-Path $LogDir "app.log"
+$AppErr = Join-Path $LogDir "app.err.log"
+
+Write-Host "[LAUNCH] Starting core/engine -> $EngineLog" -ForegroundColor Cyan
+$EngineProc = Start-Process -FilePath $EngineBin -RedirectStandardOutput $EngineLog -RedirectStandardError $EngineErr -PassThru -NoNewWindow
+
+try {
+    Start-Sleep -Seconds 2
+    if (-not [string]::IsNullOrWhiteSpace("${APP_BIN_NAME}") -and (Test-Path $AppBin)) {
+        Write-Host "[LAUNCH] Starting ${SERIES_DISPLAY} UI -> $AppLog" -ForegroundColor Cyan
+        $AppProc = Start-Process -FilePath $AppBin -RedirectStandardOutput $AppLog -RedirectStandardError $AppErr -PassThru -Wait
+    } else {
+        Write-Host "[LAUNCH] Headless mode (${SERIES_NAME}). Press Ctrl+C to stop."
+        $EngineProc.WaitForExit()
+    }
+} finally {
+    if ($EngineProc -and -not $EngineProc.HasExited) {
+        Stop-Process -Id $EngineProc.Id -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "[LAUNCH] Logs saved in $LogDir" -ForegroundColor Green
+}

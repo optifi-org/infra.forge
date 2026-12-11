@@ -1,0 +1,29 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+[series]
+name = "phantom"
+display_name = "OptiFi Phantom"
+version = "0.1.0"
+components = ["firmware_esp32s3", "core_engine"]
+
+[packager]
+format = "ofpkg"
+dict_mb = 16
+encrypt = true
+
+[network]
+static_ip = "10.137.137.1"
+gateway_ip = "10.137.137.2"
+subnet_mask = "255.255.255.0"
+linux_adapter = "optifi0"
+windows_adapter = "OptiFi"
+linux_ipc_path = "/tmp/optifi.sock"
+windows_ipc_path = "\\\\.\\pipe\\OptiFiCommandPipe"
+
+[usb]
+vid = "0x303A"
+pid = "0x4001"
+ep_out = "0x01"
+ep_in = "0x81"

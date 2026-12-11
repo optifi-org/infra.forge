@@ -1,0 +1,145 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+FORGE_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(FORGE_ROOT / "src"))
+
+from archivers.opti_container import OptiContainerArchiver  # noqa: E402
+from config_loader import list_components, list_profiles, list_series, load_forge_context  # noqa: E402
+from drivers.base_driver import BuildArtifactResult  # noqa: E402
+from packager import package_bundle, verify_and_extract_bundle  # noqa: E402
+from repo_fetcher import compute_bundle_short_hash  # noqa: E402
+from validator import ValidationError, validate_context  # noqa: E402
+
+
+class TestForge(unittest.TestCase):
+    def test_registry_discovery(self) -> None:
+        self.assertIn("velocity", list_series(FORGE_ROOT))
+        self.assertIn("nebula", list_series(FORGE_ROOT))
+        self.assertIn("phantom", list_series(FORGE_ROOT))
+        self.assertIn("balanced", list_profiles(FORGE_ROOT))
+        self.assertIn("core_engine", list_components(FORGE_ROOT))
+        self.assertIn("app_rust", list_components(FORGE_ROOT))
+
+    def test_context_validation_and_short_hash(self) -> None:
+        ctx = load_forge_context(FORGE_ROOT, "velocity", "performance", target_os="linux", build_number=7)
+        warnings = validate_context(ctx)
+        self.assertIsInstance(warnings, list)
+
+        bad_ctx = load_forge_context(FORGE_ROOT, "velocity", "balanced", target_os="macos", build_number=1)
+        with self.assertRaises(ValidationError):
+            validate_context(bad_ctx)
+
+        h1 = compute_bundle_short_hash({"a": "111", "b": "222"}, "balanced")
+        h2 = compute_bundle_short_hash({"b": "222", "a": "111"}, "balanced")
+        self.assertEqual(h1, h2)
+        self.assertEqual(len(h1), 7)
+
+    def test_ofpkg_pack_inspect_and_verify_unencrypted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "src_dir"
+            src.mkdir()
+            (src / "hello.txt").write_text("optifi-payload", encoding="utf-8")
+
+            archive = tmp_path / "test.ofpkg"
+            archiver = OptiContainerArchiver()
+            archiver.pack(src, archive, {"series": "velocity", "os": "linux"}, passphrase=None, dict_mb=4)
+
+            info = archiver.inspect(archive)
+            self.assertEqual(info["series"], "velocity")
+            self.assertFalse(info["encrypted"])
+            self.assertTrue(info["compressed"])
+
+            out = tmp_path / "out_dir"
+            archiver.unpack(archive, out, passphrase=None)
+            self.assertEqual((out / "hello.txt").read_text(encoding="utf-8"), "optifi-payload")
+
+    def test_ofpkg_encrypted_roundtrip_when_backend_available(self) -> None:
+        has_crypto = False
+        try:
+            import cryptography  # type: ignore # noqa: F401
+            has_crypto = True
+        except ImportError:
+            has_crypto = shutil.which("openssl") is not None
+
+        if not has_crypto:
+            self.skipTest("Neither cryptography nor openssl available in test environment.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "src_dir"
+            src.mkdir()
+            (src / "secret.bin").write_bytes(b"\x01\x02\x03\x04optifi")
+
+            archive = tmp_path / "enc.ofpkg"
+            archiver = OptiContainerArchiver()
+            archiver.pack(src, archive, {"series": "nebula", "os": "windows"}, passphrase="secret-key", dict_mb=4)
+
+            info = archiver.inspect(archive)
+            self.assertTrue(info["encrypted"])
+
+            out_bad = tmp_path / "bad_out"
+            with self.assertRaises(Exception):
+                archiver.unpack(archive, out_bad, passphrase="wrong-key")
+
+            out_ok = tmp_path / "ok_out"
+            archiver.unpack(archive, out_ok, passphrase="secret-key")
+            self.assertEqual((out_ok / "secret.bin").read_bytes(), b"\x01\x02\x03\x04optifi")
+
+    def test_package_bundle_naming_and_os_guard(self) -> None:
+        ctx = load_forge_context(FORGE_ROOT, "velocity", "balanced", target_os="linux", build_number=12)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_engine = tmp_path / "optifi-core-engine"
+            fake_app = tmp_path / "optifi-app-rust"
+            fake_fw = tmp_path / "optifi-velocity-balanced-esp32s3-v0.1.0.bin"
+            fake_engine.write_bytes(b"ELF_ENGINE")
+            fake_app.write_bytes(b"ELF_APP")
+            fake_fw.write_bytes(b"ESP32_MERGED_BIN")
+
+            results = [
+                BuildArtifactResult(component_id="core_engine", role="engine", host_files=[fake_engine]),
+                BuildArtifactResult(component_id="app_rust", role="app", host_files=[fake_app]),
+                BuildArtifactResult(component_id="firmware_esp32s3", role="firmware", firmware_merged_bin=fake_fw),
+            ]
+            out_archive = package_bundle(
+                ctx=ctx,
+                short_hash="abc1234",
+                component_shas={"core_engine": "1", "app_rust": "2", "firmware_esp32s3": "3"},
+                results=results,
+                fmt="ofpkg",
+                passphrase=None,
+            )
+            try:
+                self.assertEqual(out_archive.name, "velocity-linux-0012-abc1234.ofpkg")
+                self.assertTrue(out_archive.exists())
+
+                extract_dir = tmp_path / "extracted"
+                with self.assertRaises(RuntimeError):
+                    verify_and_extract_bundle(out_archive, extract_dir, current_os="windows", passphrase=None)
+
+                extract_ok = tmp_path / "extracted_ok"
+                manifest = verify_and_extract_bundle(out_archive, extract_ok, current_os="linux", passphrase=None)
+                self.assertEqual(manifest["series"], "velocity")
+                self.assertTrue((extract_ok / "scripts" / "flash.sh").exists())
+                self.assertTrue((extract_ok / "scripts" / "launch.sh").exists())
+            finally:
+                if out_archive.exists():
+                    out_archive.unlink()
+                sha_sidecar = out_archive.with_suffix(".ofpkg.sha256")
+                if sha_sidecar.exists():
+                    sha_sidecar.unlink()
+
+
+if __name__ == "__main__":
+    unittest.main()

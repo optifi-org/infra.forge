@@ -1,0 +1,16 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+[component]
+id = "core_engine"
+role = "engine"
+repo_url = "https://github.com/optifi-org/core.engine.git"
+default_ref = "docs/modular-documentation"
+local_path = "../../core/engine"
+driver = "cmake"
+supported_os = ["linux", "windows"]
+
+[artifacts]
+linux = ["build/optifi-core-engine"]
+windows = ["build/optifi-core-engine.exe", "build/*.dll"]

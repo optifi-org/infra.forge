@@ -1,0 +1,23 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
+[component]
+id = "firmware_esp32s3"
+role = "firmware"
+repo_url = "https://github.com/optifi-org/firmware.esp32-s3.git"
+default_ref = "main"
+local_path = "../../firmware/esp32-s3"
+driver = "esp_idf"
+supported_os = ["linux", "windows"]
+
+[firmware]
+target = "esp32s3"
+flash_size = "8MB"
+flash_mode = "dio"
+flash_freq = "80m"
+baud = 921600
+# Model B experimental flag: stage host binaries into a compressed host_payload partition image
+embed_host_payload = false
+host_payload_partition_offset = "0x250000"
+host_payload_partition_size = "0x5B0000"
