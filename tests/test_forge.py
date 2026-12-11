@@ -15,8 +15,9 @@ FORGE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(FORGE_ROOT / "src"))
 
 from archivers.opti_container import OptiContainerArchiver  # noqa: E402
-from config_loader import list_components, list_profiles, list_series, load_forge_context  # noqa: E402
+from config_loader import ForgeContext, list_components, list_profiles, list_series, load_forge_context  # noqa: E402
 from drivers.base_driver import BuildArtifactResult  # noqa: E402
+from drivers.idf_driver import write_firmware_override_header  # noqa: E402
 from flasher import build_esptool_flash_command  # noqa: E402
 from packager import package_bundle, verify_and_extract_bundle  # noqa: E402
 from repo_fetcher import compute_bundle_short_hash  # noqa: E402
@@ -181,6 +182,31 @@ class TestForge(unittest.TestCase):
             flat = [" ".join(c) for c in calls]
             self.assertTrue(any("route del default dev optifi0" in s for s in flat))
             self.assertTrue(any("route replace default via 192.168.88.1 dev wlan0 metric 600" in s for s in flat))
+
+    def test_firmware_override_header_preserves_special_characters(self) -> None:
+        base_ctx = load_forge_context(FORGE_ROOT, "velocity", "performance", target_os="linux", build_number=1)
+        ctx = ForgeContext(
+            forge_root=base_ctx.forge_root,
+            target_os=base_ctx.target_os,
+            arch=base_ctx.arch,
+            series_name=base_ctx.series_name,
+            series_display=base_ctx.series_display,
+            version=base_ctx.version,
+            profile_name=base_ctx.profile_name,
+            build_number=base_ctx.build_number,
+            components=base_ctx.components,
+            network=base_ctx.network,
+            usb=base_ctx.usb,
+            packager=base_ctx.packager,
+            profile=base_ctx.profile,
+            secrets={"wifi": {"ssid": 'My "Home" Net', "password": '#pass"word\\$9'}, "security": {}, "device": {}},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            header = write_firmware_override_header(ctx, Path(tmp))
+            text = header.read_text(encoding="utf-8")
+            self.assertIn('#define OPTIFI_WIFI_SSID "My \\"Home\\" Net"', text)
+            self.assertIn('#define OPTIFI_WIFI_PASSWORD "#pass\\"word\\\\$9"', text)
+            self.assertIn("#define OPTIFI_USB_VID 0x303A", text)
 
 
 if __name__ == "__main__":

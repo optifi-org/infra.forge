@@ -6,11 +6,75 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
 from config_loader import ComponentSpec, ForgeContext
 from drivers.base_driver import BaseDriver, BuildArtifactResult
+
+
+def _escape_c_string(value: str) -> str:
+    """Escape arbitrary UTF-8 string into a safe C99/C11 string literal body."""
+    out: list[str] = []
+    for ch in value:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 0x20:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def write_firmware_override_header(ctx: ForgeContext, override_dir: Path) -> Path:
+    """Write compile-time Wi-Fi, USB, and series overrides into an isolated header so secrets never touch CLI/CMake args."""
+    override_dir.mkdir(parents=True, exist_ok=True)
+    header_path = override_dir / "optifi_build_overrides.h"
+
+    lines = [
+        "#pragma once",
+        f'#define OPTIFI_BUILD_SERIES "{_escape_c_string(ctx.series_display)}"',
+    ]
+
+    wifi = ctx.secrets.get("wifi", {})
+    if wifi.get("ssid"):
+        lines.append(f'#define OPTIFI_WIFI_SSID "{_escape_c_string(str(wifi["ssid"]))}"')
+    if wifi.get("password"):
+        lines.append(f'#define OPTIFI_WIFI_PASSWORD "{_escape_c_string(str(wifi["password"]))}"')
+    if ctx.usb.get("vid"):
+        lines.append(f"#define OPTIFI_USB_VID {ctx.usb['vid']}")
+    if ctx.usb.get("pid"):
+        lines.append(f"#define OPTIFI_USB_PID {ctx.usb['pid']}")
+
+    content = "\n".join(lines) + "\n"
+    if not header_path.exists() or header_path.read_text(encoding="utf-8") != content:
+        header_path.write_text(content, encoding="utf-8")
+    return header_path
+
+
+def _should_reset_build_dir(build_dir: Path, override_dir: Path, sdk_override: Path, new_sdk_text: str) -> bool:
+    cache_file = build_dir / "CMakeCache.txt"
+    if build_dir.exists() and not cache_file.exists():
+        return True
+    if cache_file.exists():
+        cache_text = cache_file.read_text(encoding="utf-8", errors="ignore")
+        if "OPTIFI_WIFI_PASSWORD:" in cache_text or "OPTIFI_WIFI_SSID:" in cache_text:
+            return True
+        expected_dir = f"OPTIFI_OVERRIDE_DIR:UNINITIALIZED={override_dir}"
+        if expected_dir not in cache_text and f"OPTIFI_OVERRIDE_DIR:PATH={override_dir}" not in cache_text:
+            return True
+    if sdk_override.exists() and sdk_override.read_text(encoding="utf-8") != new_sdk_text:
+        return True
+    return False
 
 
 class EspIdfDriver(BaseDriver):
@@ -32,44 +96,50 @@ class EspIdfDriver(BaseDriver):
     ) -> BuildArtifactResult:
         _ = skip_tests
         idf_path = self._resolve_idf_path(ctx)
-        build_dir = cache_dir / comp.component_id / ctx.series_name / ctx.profile_name
+        comp_cache = cache_dir / comp.component_id
+        build_dir = comp_cache / ctx.series_name / ctx.profile_name
+        override_dir = comp_cache / f"overrides_{ctx.series_name}_{ctx.profile_name}"
+        sdk_override = comp_cache / f"sdkconfig.{ctx.series_name}.{ctx.profile_name}"
+
+        overrides = list(ctx.profile.get("sdkconfig_overrides", []))
+        new_sdk_text = "\n".join(overrides) + ("\n" if overrides else "")
+
+        if _should_reset_build_dir(build_dir, override_dir, sdk_override, new_sdk_text):
+            shutil.rmtree(build_dir, ignore_errors=True)
+
         build_dir.mkdir(parents=True, exist_ok=True)
+        write_firmware_override_header(ctx, override_dir)
 
         defaults_base = repo_dir / "sdkconfig.defaults"
-        sdk_override = cache_dir / comp.component_id / f"sdkconfig.{ctx.series_name}.{ctx.profile_name}"
         sdk_override.parent.mkdir(parents=True, exist_ok=True)
-        overrides = list(ctx.profile.get("sdkconfig_overrides", []))
-        sdk_override.write_text("\n".join(overrides) + ("\n" if overrides else ""), encoding="utf-8")
+        sdk_override.write_text(new_sdk_text, encoding="utf-8")
 
         target = comp.firmware.get("target", "esp32s3")
         flash_size = comp.firmware.get("flash_size", "8MB")
         flash_mode = comp.firmware.get("flash_mode", "dio")
 
-        cmake_defs: list[str] = [f"-DOPTIFI_BUILD_SERIES={ctx.series_display}"]
-        wifi = ctx.secrets.get("wifi", {})
-        if wifi.get("ssid"):
-            cmake_defs.append(f"-DOPTIFI_WIFI_SSID={wifi['ssid']}")
-        if wifi.get("password"):
-            cmake_defs.append(f"-DOPTIFI_WIFI_PASSWORD={wifi['password']}")
-        if ctx.usb.get("vid"):
-            cmake_defs.append(f"-DOPTIFI_USB_VID={ctx.usb['vid']}")
-        if ctx.usb.get("pid"):
-            cmake_defs.append(f"-DOPTIFI_USB_PID={ctx.usb['pid']}")
+        cmake_defs: list[str] = [f"-DOPTIFI_OVERRIDE_DIR={override_dir}"]
 
         merged_name = f"optifi-{ctx.series_name}-{ctx.profile_name}-{target}-v{ctx.version}.bin"
         merged_bin = build_dir / merged_name
 
         sdkconfig_defaults = f"{defaults_base};{sdk_override}"
+        needs_set_target = not (build_dir / "sdkconfig").exists()
 
         if ctx.target_os == "windows":
             export_ps1 = idf_path / "export.ps1"
             if not export_ps1.exists():
                 raise FileNotFoundError(f"ESP-IDF export.ps1 not found at {export_ps1}")
             defs_ps = " ".join(f'"{d}"' for d in cmake_defs)
-            ps_cmd = (
-                f"& '{export_ps1}'; "
+            set_target_ps = (
                 f"idf.py -C '{repo_dir}' -B '{build_dir}' "
                 f"-DSDKCONFIG_DEFAULTS='{sdkconfig_defaults}' {defs_ps} set-target {target}; "
+                if needs_set_target
+                else ""
+            )
+            ps_cmd = (
+                f"& '{export_ps1}'; "
+                f"{set_target_ps}"
                 f"idf.py -C '{repo_dir}' -B '{build_dir}' "
                 f"-DSDKCONFIG_DEFAULTS='{sdkconfig_defaults}' {defs_ps} build; "
                 f"Set-Location '{build_dir}'; "
@@ -85,11 +155,16 @@ class EspIdfDriver(BaseDriver):
             if not export_sh.exists():
                 raise FileNotFoundError(f"ESP-IDF export.sh not found at {export_sh}")
             defs_sh = " ".join(shlex.quote(d) for d in cmake_defs)
+            set_target_sh = (
+                f"idf.py -C {shlex.quote(str(repo_dir))} -B {shlex.quote(str(build_dir))} "
+                f"-DSDKCONFIG_DEFAULTS={shlex.quote(sdkconfig_defaults)} {defs_sh} set-target {shlex.quote(target)}; "
+                if needs_set_target
+                else ""
+            )
             bash_cmd = (
                 f"set -e; "
                 f". {shlex.quote(str(export_sh))} >/dev/null 2>&1; "
-                f"idf.py -C {shlex.quote(str(repo_dir))} -B {shlex.quote(str(build_dir))} "
-                f"-DSDKCONFIG_DEFAULTS={shlex.quote(sdkconfig_defaults)} {defs_sh} set-target {shlex.quote(target)}; "
+                f"{set_target_sh}"
                 f"idf.py -C {shlex.quote(str(repo_dir))} -B {shlex.quote(str(build_dir))} "
                 f"-DSDKCONFIG_DEFAULTS={shlex.quote(sdkconfig_defaults)} {defs_sh} build; "
                 f"cd {shlex.quote(str(build_dir))}; "
