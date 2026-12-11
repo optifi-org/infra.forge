@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+SAVED_ROUTES_BACKUP = Path("/tmp/optifi_saved_routes.bak")
+
 
 def _stream_serial_to_file(port: str, log_path: Path, stop_event: threading.Event) -> None:
     """Best-effort non-blocking host capture of ESP32-S3 UART logs."""
@@ -39,6 +41,59 @@ def _stream_serial_to_file(port: str, log_path: Path, stop_event: threading.Even
         log_path.write_text(f"[LOG-COLLECTOR] UART capture stopped: {exc}\n", encoding="utf-8")
 
 
+def _run_priv_cmd(args: list[str]) -> None:
+    cmd = args if os.geteuid() == 0 else ["sudo", "-n", *args]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def cleanup_linux_network(adapter_name: str, ipc_sock: Path) -> None:
+    """Guarantee removal of leftover virtual routes/TAP/socket and restore default route if needed."""
+    _run_priv_cmd(["ip", "route", "del", "8.8.8.8/32", "dev", adapter_name])
+    _run_priv_cmd(["ip", "route", "del", "default", "dev", adapter_name])
+
+    link_probe = subprocess.run(
+        ["ip", "link", "show", "dev", adapter_name],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if link_probe.returncode == 0:
+        _run_priv_cmd(["ip", "addr", "flush", "dev", adapter_name])
+        _run_priv_cmd(["ip", "link", "set", "dev", adapter_name, "down"])
+        _run_priv_cmd(["ip", "tuntap", "del", "dev", adapter_name, "mode", "tap"])
+
+    if ipc_sock.exists():
+        try:
+            ipc_sock.unlink()
+        except OSError:
+            _run_priv_cmd(["rm", "-f", str(ipc_sock)])
+
+    routes_out = subprocess.run(
+        ["ip", "-4", "route", "show", "default"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    active_default = any(
+        line.strip() and f"dev {adapter_name}" not in line
+        for line in routes_out.splitlines()
+    )
+
+    if not active_default and SAVED_ROUTES_BACKUP.exists():
+        saved = SAVED_ROUTES_BACKUP.read_text(encoding="utf-8", errors="ignore").splitlines()
+        for line in saved:
+            parts = line.strip().split()
+            if parts:
+                _run_priv_cmd(["ip", "route", "replace", *parts])
+        print("[CLEANUP] Restored pre-existing host default route(s).")
+
+    if SAVED_ROUTES_BACKUP.exists():
+        try:
+            SAVED_ROUTES_BACKUP.unlink()
+        except OSError:
+            _run_priv_cmd(["rm", "-f", str(SAVED_ROUTES_BACKUP)])
+
+
 def run_synchronized_session(
     bundle_dir: Path,
     manifest: dict[str, Any],
@@ -47,9 +102,12 @@ def run_synchronized_session(
     uart_port: str | None = None,
 ) -> Path:
     entry = manifest.get("entry", {})
+    network = manifest.get("network", {})
     engine_name = entry.get("engine", "")
     app_name = entry.get("app", "")
     series = manifest.get("series", "optifi")
+    adapter_name = network.get("linux_adapter", "optifi0")
+    ipc_sock = Path(network.get("linux_ipc_path", "/tmp/optifi.sock"))
 
     session_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     session_logs = logs_root / f"{series}-{session_id}"
@@ -78,17 +136,25 @@ def run_synchronized_session(
     engine_proc: subprocess.Popen[bytes] | None = None
     app_proc: subprocess.Popen[bytes] | None = None
 
+    prev_handlers: dict[int, Any] = {}
+    if host_os != "windows":
+        def _handle_term(signum: int, _frame: Any) -> None:
+            raise KeyboardInterrupt(f"Signal {signum}")
+
+        for sig_name in ("SIGTERM", "SIGHUP", "SIGQUIT"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                prev_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _handle_term)
+
     try:
         engine_cmd = [str(engine_path)] if host_os == "windows" else ["sudo", str(engine_path)]
         print(f"[RUN] Starting core/engine -> {session_logs / 'engine.log'}")
         engine_proc = subprocess.Popen(engine_cmd, stdout=engine_log_f, stderr=subprocess.STDOUT)
 
         if host_os != "windows":
-            ipc_sock = Path(manifest.get("network", {}).get("linux_ipc_path", "/tmp/optifi.sock"))
             for _ in range(150):
-                if engine_proc.poll() is not None:
-                    break
-                if ipc_sock.exists():
+                if engine_proc.poll() is not None or ipc_sock.exists():
                     break
                 time.sleep(0.2)
         else:
@@ -103,21 +169,40 @@ def run_synchronized_session(
             engine_proc.wait()
 
     except KeyboardInterrupt:
-        print("\n[RUN] Interrupt received; shutting down session...")
+        print("\n[RUN] Shutdown requested; cleaning up processes and host network...")
     finally:
         stop_event.set()
         if app_proc and app_proc.poll() is None:
             app_proc.terminate()
-            app_proc.wait(timeout=5)
+            try:
+                app_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                app_proc.kill()
+
         if engine_proc and engine_proc.poll() is None:
             if host_os != "windows":
-                subprocess.run(["sudo", "kill", "-INT", str(engine_proc.pid)], check=False)
+                subprocess.run(["sudo", "-n", "kill", "-INT", str(engine_proc.pid)], check=False)
+                try:
+                    engine_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    subprocess.run(["sudo", "-n", "kill", "-TERM", str(engine_proc.pid)], check=False)
+                    try:
+                        engine_proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        subprocess.run(["sudo", "-n", "kill", "-KILL", str(engine_proc.pid)], check=False)
+                        engine_proc.kill()
             else:
                 engine_proc.send_signal(signal.CTRL_C_EVENT)
-            try:
-                engine_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                engine_proc.kill()
+                try:
+                    engine_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    engine_proc.kill()
+
+        if host_os != "windows":
+            cleanup_linux_network(adapter_name, ipc_sock)
+            for sig, handler in prev_handlers.items():
+                signal.signal(sig, handler)
+
         if uart_thread and uart_thread.is_alive():
             uart_thread.join(timeout=1.0)
         engine_log_f.close()

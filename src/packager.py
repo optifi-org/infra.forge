@@ -110,6 +110,7 @@ def package_bundle(
         "ENGINE_BIN_NAME": engine_bin_name,
         "APP_BIN_NAME": app_bin_name,
         "IPC_PATH": ipc_path,
+        "LINUX_ADAPTER_NAME": ctx.network.get("linux_adapter", "optifi0"),
     }
 
     tmpl_dir = ctx.forge_root / "templates"

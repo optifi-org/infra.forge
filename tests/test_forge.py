@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 FORGE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(FORGE_ROOT / "src"))
@@ -19,6 +20,7 @@ from drivers.base_driver import BuildArtifactResult  # noqa: E402
 from flasher import build_esptool_flash_command  # noqa: E402
 from packager import package_bundle, verify_and_extract_bundle  # noqa: E402
 from repo_fetcher import compute_bundle_short_hash  # noqa: E402
+from runtime_supervisor import cleanup_linux_network  # noqa: E402
 from validator import ValidationError, validate_context  # noqa: E402
 
 
@@ -151,6 +153,34 @@ class TestForge(unittest.TestCase):
         idx = cmd_manual.index("--before")
         self.assertEqual(cmd_manual[idx + 1], "no_reset")
         self.assertIn("460800", cmd_manual)
+
+    def test_cleanup_linux_network_removes_stale_sock_and_restores_default_route(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_sock = tmp_path / "optifi.sock"
+            fake_sock.write_text("", encoding="utf-8")
+            fake_bak = tmp_path / "saved_routes.bak"
+            fake_bak.write_text("default via 192.168.88.1 dev wlan0 metric 600\n", encoding="utf-8")
+
+            calls: list[list[str]] = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(list(cmd))
+                res = mock.MagicMock()
+                res.returncode = 0
+                res.stdout = ""
+                return res
+
+            with mock.patch("runtime_supervisor.SAVED_ROUTES_BACKUP", fake_bak), mock.patch(
+                "runtime_supervisor.subprocess.run", side_effect=fake_run
+            ):
+                cleanup_linux_network("optifi0", fake_sock)
+
+            self.assertFalse(fake_sock.exists())
+            self.assertFalse(fake_bak.exists())
+            flat = [" ".join(c) for c in calls]
+            self.assertTrue(any("route del default dev optifi0" in s for s in flat))
+            self.assertTrue(any("route replace default via 192.168.88.1 dev wlan0 metric 600" in s for s in flat))
 
 
 if __name__ == "__main__":

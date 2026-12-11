@@ -12,24 +12,62 @@ mkdir -p "$LOG_DIR"
 
 ENGINE_BIN="$BUNDLE_DIR/host/${ENGINE_BIN_NAME}"
 APP_BIN="$BUNDLE_DIR/host/${APP_BIN_NAME}"
+ADAPTER_NAME="${LINUX_ADAPTER_NAME}"
+SAVED_ROUTES_BAK="/tmp/optifi_saved_routes.bak"
 UART_PORT="${1:-${OPTIFI_UART_PORT:-}}"
 
 ENGINE_PID=""
 UART_PID=""
+CLEANED_UP=0
 
 cleanup() {
-  echo "[LAUNCH] Shutting down..."
+  if [ "$CLEANED_UP" -eq 1 ]; then
+    return
+  fi
+  CLEANED_UP=1
+
+  echo "[LAUNCH] Shutting down and cleaning host network..."
   if [ -n "$ENGINE_PID" ]; then
-    sudo kill -INT "$ENGINE_PID" 2>/dev/null || true
+    sudo -n kill -INT "$ENGINE_PID" 2>/dev/null || true
+    for _ in $(seq 1 25); do
+      if ! kill -0 "$ENGINE_PID" 2>/dev/null; then
+        break
+      fi
+      sleep 0.2
+    done
+    if kill -0 "$ENGINE_PID" 2>/dev/null; then
+      sudo -n kill -TERM "$ENGINE_PID" 2>/dev/null || true
+      sleep 0.5
+    fi
     wait "$ENGINE_PID" 2>/dev/null || true
   fi
   if [ -n "$UART_PID" ]; then
     kill "$UART_PID" 2>/dev/null || true
     wait "$UART_PID" 2>/dev/null || true
   fi
+
+  sudo -n ip route del 8.8.8.8/32 dev "$ADAPTER_NAME" 2>/dev/null || true
+  sudo -n ip route del default dev "$ADAPTER_NAME" 2>/dev/null || true
+  if ip link show dev "$ADAPTER_NAME" >/dev/null 2>&1; then
+    sudo -n ip addr flush dev "$ADAPTER_NAME" 2>/dev/null || true
+    sudo -n ip link set dev "$ADAPTER_NAME" down 2>/dev/null || true
+    sudo -n ip tuntap del dev "$ADAPTER_NAME" mode tap 2>/dev/null || true
+  fi
+  rm -f "${IPC_PATH}" 2>/dev/null || sudo -n rm -f "${IPC_PATH}" 2>/dev/null || true
+
+  if ! ip -4 route show default 2>/dev/null | grep -v "dev $ADAPTER_NAME" | grep -q "default" && [ -f "$SAVED_ROUTES_BAK" ]; then
+    while IFS= read -r route_line; do
+      if [ -n "$route_line" ]; then
+        # shellcheck disable=SC2086
+        sudo -n ip route replace $route_line 2>/dev/null || true
+      fi
+    done < "$SAVED_ROUTES_BAK"
+  fi
+  rm -f "$SAVED_ROUTES_BAK" 2>/dev/null || sudo -n rm -f "$SAVED_ROUTES_BAK" 2>/dev/null || true
+
   echo "[LAUNCH] Logs saved in $LOG_DIR"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT INT TERM HUP QUIT
 
 if [ -n "$UART_PORT" ] && [ -e "$UART_PORT" ]; then
   echo "[LAUNCH] Capturing ESP32-S3 UART logs from $UART_PORT -> $LOG_DIR/firmware-uart.log"
@@ -41,7 +79,10 @@ echo "[LAUNCH] Starting core/engine -> $LOG_DIR/engine.log"
 sudo "$ENGINE_BIN" > "$LOG_DIR/engine.log" 2>&1 &
 ENGINE_PID=$!
 
-for _ in $(seq 1 30); do
+for _ in $(seq 1 150); do
+  if ! kill -0 "$ENGINE_PID" 2>/dev/null; then
+    break
+  fi
   if [ -S "${IPC_PATH}" ]; then
     break
   fi
