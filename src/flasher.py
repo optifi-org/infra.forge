@@ -40,33 +40,41 @@ def detect_serial_port(host_os: str, configured_port: str | None = None) -> str:
     raise RuntimeError("No ESP32-S3 serial port detected. Pass --port explicitly (e.g. /dev/ttyUSB0 or COM3).")
 
 
-def flash_merged_firmware(
+def build_esptool_flash_command(
     firmware_bin: Path,
     port: str,
     baud: int = 921600,
     chip: str = "esp32s3",
-) -> None:
-    if not firmware_bin.exists():
-        raise FileNotFoundError(f"Firmware binary not found: {firmware_bin}")
-
+    no_reset: bool = False,
+) -> list[str]:
     if shutil.which("esptool.py"):
         cmd = ["esptool.py"]
     else:
         cmd = ["python3" if os.name != "nt" else "python", "-m", "esptool"]
 
-    cmd.extend(
-        [
-            "--chip",
-            chip,
-            "--port",
-            port,
-            "--baud",
-            str(baud),
-            "write_flash",
-            "-z",
-            "0x0",
-            str(firmware_bin),
-        ]
+    cmd.extend(["--chip", chip, "--port", port, "--baud", str(baud)])
+    if no_reset:
+        cmd.extend(["--before", "no_reset"])
+    cmd.extend(["write_flash", "-z", "0x0", str(firmware_bin)])
+    return cmd
+
+
+def flash_merged_firmware(
+    firmware_bin: Path,
+    port: str,
+    baud: int = 921600,
+    chip: str = "esp32s3",
+    no_reset: bool = False,
+) -> None:
+    if not firmware_bin.exists():
+        raise FileNotFoundError(f"Firmware binary not found: {firmware_bin}")
+
+    cmd = build_esptool_flash_command(
+        firmware_bin=firmware_bin,
+        port=port,
+        baud=baud,
+        chip=chip,
+        no_reset=no_reset,
     )
 
     print(f"[FLASH] Writing {firmware_bin.name} to {port} @ {baud}...")

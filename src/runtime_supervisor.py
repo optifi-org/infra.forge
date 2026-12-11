@@ -85,7 +85,9 @@ def run_synchronized_session(
 
         if host_os != "windows":
             ipc_sock = Path(manifest.get("network", {}).get("linux_ipc_path", "/tmp/optifi.sock"))
-            for _ in range(30):
+            for _ in range(150):
+                if engine_proc.poll() is not None:
+                    break
                 if ipc_sock.exists():
                     break
                 time.sleep(0.2)

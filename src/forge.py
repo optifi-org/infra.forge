@@ -141,8 +141,8 @@ def cmd_flash(args: argparse.Namespace) -> int:
             raise RuntimeError("No firmware binary found in bundle manifest.")
         fw_bin = tmp_dir / "firmware" / fw_name
         port = detect_serial_port(host_os, args.port)
-        baud = manifest.get("entry", {}).get("baud", 921600)
-        flash_merged_firmware(fw_bin, port=port, baud=baud)
+        baud = args.baud if args.baud is not None else manifest.get("entry", {}).get("baud", 921600)
+        flash_merged_firmware(fw_bin, port=port, baud=baud, no_reset=args.no_reset)
         usb = manifest.get("usb", {})
         wait_for_native_usb(host_os, vid=usb.get("vid", "303A"), pid=usb.get("pid", "4001"))
     return 0
@@ -163,7 +163,8 @@ def cmd_deploy(args: argparse.Namespace) -> int:
 
         if not args.no_flash and fw_name:
             port = detect_serial_port(host_os, args.port)
-            flash_merged_firmware(tmp_dir / "firmware" / fw_name, port=port, baud=entry.get("baud", 921600))
+            baud = args.baud if args.baud is not None else entry.get("baud", 921600)
+            flash_merged_firmware(tmp_dir / "firmware" / fw_name, port=port, baud=baud, no_reset=args.no_reset)
             usb = manifest.get("usb", {})
             wait_for_native_usb(host_os, vid=usb.get("vid", "303A"), pid=usb.get("pid", "4001"))
 
@@ -210,12 +211,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_flash.add_argument("--artifact", required=True)
     p_flash.add_argument("--port", default=None)
     p_flash.add_argument("--key", default=None)
+    p_flash.add_argument("--baud", type=int, default=None)
+    p_flash.add_argument("--no-reset", action="store_true", help="Pass --before no_reset to esptool after manual BOOT+RST")
     p_flash.set_defaults(func=cmd_flash)
 
     p_dep = sub.add_parser("deploy", help="Flash ESP32-S3, launch engine + UI, and collect host logs")
     p_dep.add_argument("--artifact", required=True)
     p_dep.add_argument("--port", default=None)
     p_dep.add_argument("--key", default=None)
+    p_dep.add_argument("--baud", type=int, default=None)
+    p_dep.add_argument("--no-reset", action="store_true", help="Pass --before no_reset to esptool after manual BOOT+RST")
     p_dep.add_argument("--no-flash", action="store_true")
     p_dep.set_defaults(func=cmd_deploy)
 

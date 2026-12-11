@@ -16,6 +16,7 @@ sys.path.insert(0, str(FORGE_ROOT / "src"))
 from archivers.opti_container import OptiContainerArchiver  # noqa: E402
 from config_loader import list_components, list_profiles, list_series, load_forge_context  # noqa: E402
 from drivers.base_driver import BuildArtifactResult  # noqa: E402
+from flasher import build_esptool_flash_command  # noqa: E402
 from packager import package_bundle, verify_and_extract_bundle  # noqa: E402
 from repo_fetcher import compute_bundle_short_hash  # noqa: E402
 from validator import ValidationError, validate_context  # noqa: E402
@@ -139,6 +140,17 @@ class TestForge(unittest.TestCase):
                 sha_sidecar = out_archive.with_suffix(".ofpkg.sha256")
                 if sha_sidecar.exists():
                     sha_sidecar.unlink()
+
+    def test_flash_command_supports_no_reset_and_baud(self) -> None:
+        fw = Path("/tmp/fake-fw.bin")
+        cmd_default = build_esptool_flash_command(fw, port="/dev/ttyUSB0")
+        self.assertNotIn("no_reset", cmd_default)
+        self.assertIn("921600", cmd_default)
+
+        cmd_manual = build_esptool_flash_command(fw, port="/dev/ttyUSB0", baud=460800, no_reset=True)
+        idx = cmd_manual.index("--before")
+        self.assertEqual(cmd_manual[idx + 1], "no_reset")
+        self.assertIn("460800", cmd_manual)
 
 
 if __name__ == "__main__":
