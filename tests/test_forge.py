@@ -19,6 +19,17 @@ from config_loader import ForgeContext, list_components, list_profiles, list_ser
 from drivers.base_driver import BuildArtifactResult  # noqa: E402
 from drivers.idf_driver import write_firmware_override_header  # noqa: E402
 from flasher import build_esptool_flash_command  # noqa: E402
+from oflog_reader import (  # noqa: E402
+    HOST_STATS_FMT,
+    LATENCY_SAMPLE_FMT,
+    LOG_BIN_FMT,
+    OFLOG_HEADER_FMT,
+    OFLOG_MAGIC,
+    OFLOG_RECORD_FMT,
+    SYS_BIN_FMT,
+    WIFI_BIN_FMT,
+    read_oflog,
+)
 from packager import package_bundle, verify_and_extract_bundle  # noqa: E402
 from repo_fetcher import compute_bundle_short_hash  # noqa: E402
 from runtime_supervisor import cleanup_linux_network  # noqa: E402
@@ -207,6 +218,50 @@ class TestForge(unittest.TestCase):
             self.assertIn('#define OPTIFI_WIFI_SSID "My \\"Home\\" Net"', text)
             self.assertIn('#define OPTIFI_WIFI_PASSWORD "#pass\\"word\\\\$9"', text)
             self.assertIn("#define OPTIFI_USB_VID 0x303A", text)
+
+    def test_oflog_reader_decodes_binary_records_and_summary(self) -> None:
+        import struct
+
+        with tempfile.TemporaryDirectory() as tmp:
+            oflog_file = Path(tmp) / "test.oflog"
+            with oflog_file.open("wb") as f:
+                f.write(struct.pack(OFLOG_HEADER_FMT, OFLOG_MAGIC, 1, 16, 1700000000000))
+
+                def write_rec(offset_ms: int, src: int, kind: int, payload: bytes) -> None:
+                    f.write(struct.pack(OFLOG_RECORD_FMT, offset_ms, src, kind, len(payload)))
+                    f.write(payload)
+
+                write_rec(10, 1, 1, struct.pack(LOG_BIN_FMT, 50, 1, 2, 0, 700000, 1048576, 8388608))
+                write_rec(
+                    20,
+                    1,
+                    2,
+                    struct.pack(WIFI_BIN_FMT, 1, -61, 0, bytes([192, 168, 88, 2]), 100, 200, b"OptiNet", b"\x00\x00\x00"),
+                )
+                write_rec(30, 1, 3, struct.pack(SYS_BIN_FMT, 150000, 340000, 8000000, 8388608, 790000, 1048576, 8388608))
+                write_rec(40, 0, 4, struct.pack(HOST_STATS_FMT, 10, 20, 1000, 2000, 1, 2, 3, 4, 5, 0, 0, 0, 1))
+                write_rec(45, 0, 5, struct.pack(LATENCY_SAMPLE_FMT, 1292, 120, 443, 55555, 1, 4))
+                write_rec(50, 0, 5, struct.pack(LATENCY_SAMPLE_FMT, 100, 40, 53000, 53, 0, 5))
+                # Trailing truncated partial header should be safely ignored
+                f.write(b"\x01\x02\x03")
+
+            summary, records_no_pkt = read_oflog(oflog_file, include_packets=False)
+            self.assertEqual(summary.record_count, 6)
+            self.assertEqual(summary.log_events, 1)
+            self.assertEqual(summary.wifi_updates, 1)
+            self.assertEqual(summary.sys_updates, 1)
+            self.assertEqual(summary.host_stats_updates, 1)
+            self.assertEqual(summary.latency_samples, 2)
+            self.assertEqual(summary.min_latency_us, 40)
+            self.assertEqual(summary.max_latency_us, 120)
+            self.assertEqual(len(records_no_pkt), 4)
+            self.assertIn("ESP32 booted", records_no_pkt[0]["text"])
+            self.assertEqual(summary.latest_wifi["ip"], "192.168.88.2")
+            self.assertEqual(summary.latest_esp_sys["flash_bytes"], 8388608)
+
+            _, records_with_pkt = read_oflog(oflog_file, include_packets=True)
+            self.assertEqual(len(records_with_pkt), 6)
+            self.assertIn("lat=120us", records_with_pkt[4]["text"])
 
 
 if __name__ == "__main__":

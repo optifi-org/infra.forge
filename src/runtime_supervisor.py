@@ -148,8 +148,14 @@ def run_synchronized_session(
                 signal.signal(sig, _handle_term)
 
     try:
-        engine_cmd = [str(engine_path)] if host_os == "windows" else ["sudo", str(engine_path)]
+        oflog_path = session_logs / "session.oflog"
+        engine_cmd = (
+            [str(engine_path), "--oflog", str(oflog_path)]
+            if host_os == "windows"
+            else ["sudo", str(engine_path), "--oflog", str(oflog_path)]
+        )
         print(f"[RUN] Starting core/engine -> {session_logs / 'engine.log'}")
+        print(f"[LOGS] Binary telemetry (.oflog) -> {oflog_path}")
         engine_proc = subprocess.Popen(engine_cmd, stdout=engine_log_f, stderr=subprocess.STDOUT)
 
         if host_os != "windows":
@@ -208,5 +214,6 @@ def run_synchronized_session(
         engine_log_f.close()
         app_log_f.close()
         print(f"[LOGS] Session logs stored on host at: {session_logs}")
+        print(f"[LOGS] Inspect binary log: ./forge.sh logs --file {session_logs / 'session.oflog'}")
 
     return session_logs

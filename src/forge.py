@@ -27,6 +27,7 @@ from config_loader import (  # noqa: E402
 )
 from drivers import get_driver  # noqa: E402
 from flasher import detect_serial_port, flash_merged_firmware, wait_for_native_usb  # noqa: E402
+from oflog_reader import find_latest_oflog, follow_oflog, format_summary_text, read_oflog, to_json_payload  # noqa: E402
 from packager import get_archiver, package_bundle, verify_and_extract_bundle  # noqa: E402
 from repo_fetcher import compute_bundle_short_hash, get_repo_head_sha, resolve_component_dir  # noqa: E402
 from runtime_supervisor import run_synchronized_session  # noqa: E402
@@ -178,6 +179,36 @@ def cmd_deploy(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_logs(args: argparse.Namespace) -> int:
+    log_path = Path(args.file).resolve() if args.file else find_latest_oflog(FORGE_ROOT / "logs")
+    if not log_path:
+        print("[LOGS] No .oflog session file found.", file=sys.stderr)
+        return 1
+    if not log_path.exists():
+        print(f"[LOGS] File not found: {log_path}", file=sys.stderr)
+        return 1
+
+    if args.follow:
+        try:
+            follow_oflog(log_path, include_packets=args.packets)
+        except KeyboardInterrupt:
+            pass
+        return 0
+
+    summary, records = read_oflog(log_path, include_packets=args.packets)
+    if args.json:
+        print(to_json_payload(summary, records))
+        return 0
+
+    print("=== OFLOG SUMMARY ===")
+    print(format_summary_text(summary))
+    if not args.summary and records:
+        print("\n=== DECODED RECORDS ===")
+        for rec in records:
+            print(rec["text"])
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="optifi-forge", description="OptiFi multi-repo build, package, and flash CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -223,6 +254,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_dep.add_argument("--no-reset", action="store_true", help="Pass --before no_reset to esptool after manual BOOT+RST")
     p_dep.add_argument("--no-flash", action="store_true")
     p_dep.set_defaults(func=cmd_deploy)
+
+    p_logs = sub.add_parser("logs", help="Decode and inspect binary .oflog telemetry logs")
+    p_logs.add_argument("--file", default=None, help="Path to session.oflog (defaults to newest session)")
+    p_logs.add_argument("--summary", action="store_true", help="Show summary only without listing records")
+    p_logs.add_argument("--packets", action="store_true", help="Include per-packet binary latency samples")
+    p_logs.add_argument("--follow", "-f", action="store_true", help="Live-tail an active .oflog stream")
+    p_logs.add_argument("--json", action="store_true", help="Output decoded summary and records as JSON")
+    p_logs.set_defaults(func=cmd_logs)
 
     return parser
 
