@@ -33,7 +33,7 @@ LATENCY_SAMPLE_SIZE = struct.calcsize(LATENCY_SAMPLE_FMT)   # 14
 SOURCE_NAMES = {0: "HOST", 1: "ESP32"}
 LEVEL_NAMES = {0: "ERR", 1: "WARN", 2: "INFO", 3: "DEBUG"}
 TAG_NAMES = {0: "CORE", 1: "USB", 2: "WIFI", 3: "BRIDGE", 4: "NET"}
-PROTO_NAMES = {0: "OTHER", 1: "ARP", 2: "ICMP", 3: "TCP", 4: "UDP", 5: "DNS", 6: "IPV6", 7: "IPV4"}
+PROTO_NAMES = {0: "OTHER", 1: "ARP", 2: "IPV4", 3: "ICMP", 4: "TCP", 5: "UDP", 6: "DNS", 7: "IPV6"}
 
 
 @dataclass

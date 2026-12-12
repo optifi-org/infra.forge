@@ -250,7 +250,7 @@ class TestForge(unittest.TestCase):
                 write_rec(30, 1, 3, struct.pack(SYS_BIN_FMT, 150000, 340000, 8000000, 8388608, 790000, 1048576, 8388608))
                 write_rec(40, 0, 4, struct.pack(HOST_STATS_FMT, 10, 20, 1000, 2000, 1, 2, 3, 4, 5, 0, 0, 0, 1))
                 write_rec(45, 0, 5, struct.pack(LATENCY_SAMPLE_FMT, 1292, 120, 443, 55555, 1, 4))
-                write_rec(50, 0, 5, struct.pack(LATENCY_SAMPLE_FMT, 100, 40, 53000, 53, 0, 5))
+                write_rec(50, 0, 5, struct.pack(LATENCY_SAMPLE_FMT, 100, 40, 53000, 53, 0, 6))
                 # Trailing truncated partial header should be safely ignored
                 f.write(b"\x01\x02\x03")
 
@@ -270,7 +270,9 @@ class TestForge(unittest.TestCase):
 
             _, records_with_pkt = read_oflog(oflog_file, include_packets=True)
             self.assertEqual(len(records_with_pkt), 6)
+            self.assertIn("TCP", records_with_pkt[4]["text"])
             self.assertIn("lat=120us", records_with_pkt[4]["text"])
+            self.assertIn("DNS", records_with_pkt[5]["text"])
 
 
 if __name__ == "__main__":
