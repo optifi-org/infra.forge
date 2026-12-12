@@ -214,8 +214,9 @@ class TestForge(unittest.TestCase):
             self.assertTrue(any("route del default dev optifi0" in s for s in flat))
             self.assertTrue(any("neigh del 10.137.137.2 dev optifi0" in s for s in flat))
             self.assertTrue(any("resolvectl revert optifi0" in s for s in flat))
-            if not Path("/etc/resolv.conf").is_symlink():
-                self.assertTrue(any(f"cp -a {fake_resolv_bak} /etc/resolv.conf" in s for s in flat))
+            resolv_target = Path("/etc/resolv.conf")
+            if not resolv_target.is_symlink():
+                self.assertTrue(any(f"cp -a {fake_resolv_bak} {resolv_target}" in s for s in flat))
             self.assertTrue(any("route replace default via 192.168.88.1 dev wlan0 metric 600" in s for s in flat))
 
     def test_firmware_override_header_preserves_special_characters(self) -> None:
