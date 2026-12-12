@@ -295,7 +295,7 @@ jobs:
             Select-Object -First 1
           if (-not $stage) { throw "Missing Windows staging directory for DLL verification" }
           Write-Host "Verifying staging dir: $($stage.FullName)"
-          foreach ($bin in @("optifi-core-engine.exe", "optifi-flash.exe", "optifi-app-rust.exe")) {
+          foreach ($bin in @("optifi-core-engine.exe", "optifi-flash.exe", "optifi-app-rust.exe", "libusb-1.0.dll")) {
             $binPath = Join-Path $stage.FullName "host\$bin"
             if (-not (Test-Path $binPath)) { throw "Missing expected binary: $binPath" }
             Write-Host "=== PE DLL Imports: $bin ==="
@@ -306,7 +306,7 @@ jobs:
               throw "Forbidden unbundled runtime DLL dependency in ${bin}: $($bad.Line -join ', ')"
             }
           }
-          foreach ($req in @("host\wintun.dll", "host\libusb-1.0.dll", "scripts\flash.ps1", "scripts\launch.ps1")) {
+          foreach ($req in @("host\wintun.dll", "scripts\flash.ps1", "scripts\launch.ps1")) {
             $reqPath = Join-Path $stage.FullName $req
             if (-not (Test-Path $reqPath)) { throw "Missing required staged runtime file: $reqPath" }
           }
