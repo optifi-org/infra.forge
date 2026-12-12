@@ -40,6 +40,7 @@ permissions:
 env:
   SERIES: ${{ inputs.series || 'velocity' }}
   PROFILE: ${{ inputs.profile || 'performance' }}
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   build-firmware:
@@ -51,26 +52,26 @@ jobs:
         run: git config --global --add safe.directory '*'
 
       - name: Checkout infra/forge
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: infra/forge
 
       - name: Checkout firmware/esp32-s3
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/firmware.esp32-s3
           path: firmware/esp32-s3
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Checkout core/engine (SHA metadata)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/core.engine
           path: core/engine
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Checkout app/rust (SHA metadata)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/app.rust
           path: app/rust
@@ -78,7 +79,7 @@ jobs:
 
       - name: Checkout app/react-tauri (SHA metadata)
         if: env.SERIES == 'nebula'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/app.react-tauri
           path: app/react-tauri
@@ -102,7 +103,7 @@ jobs:
             --firmware-out-dir "${GITHUB_WORKSPACE}/prebuilt-firmware"
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: optifi-firmware-${{ env.SERIES }}-${{ env.PROFILE }}
           path: prebuilt-firmware/*
@@ -114,26 +115,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout infra/forge
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: infra/forge
 
       - name: Checkout firmware/esp32-s3
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/firmware.esp32-s3
           path: firmware/esp32-s3
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Checkout core/engine
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/core.engine
           path: core/engine
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Checkout app/rust
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/app.rust
           path: app/rust
@@ -141,14 +142,14 @@ jobs:
 
       - name: Checkout app/react-tauri
         if: env.SERIES == 'nebula'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/app.react-tauri
           path: app/react-tauri
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Download prebuilt firmware
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: optifi-firmware-${{ env.SERIES }}-${{ env.PROFILE }}
           path: prebuilt-firmware
@@ -162,9 +163,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run Forge tests & build Linux bundle
+        env:
+          RUSTFLAGS: "-D warnings"
         run: |
           cd infra/forge
-          python3 -m unittest discover -s tests -v
+          python3 -W error -m unittest discover -s tests -v
           ./forge.sh build \
             --series "${SERIES}" \
             --profile "${PROFILE}" \
@@ -181,7 +184,7 @@ jobs:
           sha256sum -c *.sha256
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: optifi-linux-dist
           path: |
@@ -196,26 +199,26 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout infra/forge
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: infra/forge
 
       - name: Checkout firmware/esp32-s3
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/firmware.esp32-s3
           path: firmware/esp32-s3
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Checkout core/engine
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/core.engine
           path: core/engine
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Checkout app/rust
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/app.rust
           path: app/rust
@@ -223,14 +226,14 @@ jobs:
 
       - name: Checkout app/react-tauri
         if: env.SERIES == 'nebula'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: optifi-org/app.react-tauri
           path: app/react-tauri
           token: ${{ secrets.OPTIFI_ORG_TOKEN || github.token }}
 
       - name: Download prebuilt firmware
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: optifi-firmware-${{ env.SERIES }}-${{ env.PROFILE }}
           path: prebuilt-firmware
@@ -263,10 +266,10 @@ jobs:
           $env:MINGW_PREFIX = $ucrtRoot
           $env:PKG_CONFIG_PATH = "$ucrtRoot\lib\pkgconfig"
           $env:PATH = "$ucrtRoot\bin;$env:PATH"
-          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          $env:RUSTFLAGS = "-C target-feature=+crt-static -D warnings"
 
           Set-Location "$env:GITHUB_WORKSPACE\infra\forge"
-          python -m unittest discover -s tests -v
+          python -W error -m unittest discover -s tests -v
           python src/forge.py build `
             --series "$env:SERIES" `
             --profile "$env:PROFILE" `
@@ -286,17 +289,22 @@ jobs:
           if (-not $zip) { throw "Missing -win64.zip bundle" }
           if (-not $exe) { throw "Missing standalone .exe SFX bundle" }
 
-          $stage = Get-ChildItem "$env:GITHUB_WORKSPACE\infra\forge\.cache\staging\*" | Select-Object -First 1
+          $stage = Get-ChildItem "$env:GITHUB_WORKSPACE\infra\forge\.cache\staging" -Directory | Select-Object -First 1
+          if (-not $stage) { throw "Missing staging directory for DLL verification" }
           foreach ($bin in @("optifi-core-engine.exe", "optifi-flash.exe", "optifi-app-rust.exe")) {
             $binPath = Join-Path $stage.FullName "host\$bin"
-            if (Test-Path $binPath) {
-              Write-Host "=== PE DLL Imports: $bin ==="
-              & objdump -p $binPath | Select-String "DLL Name:"
+            if (-not (Test-Path $binPath)) { throw "Missing expected binary: $binPath" }
+            Write-Host "=== PE DLL Imports: $bin ==="
+            $imports = & objdump -p $binPath | Select-String "DLL Name:"
+            $imports | ForEach-Object { Write-Host $_.Line }
+            $bad = $imports | Select-String -Pattern "libwinpthread|libstdc\+\+|libgcc_s|vcruntime|msvcp"
+            if ($bad) {
+              throw "Forbidden unbundled runtime DLL dependency in ${bin}: $($bad.Line -join ', ')"
             }
           }
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: optifi-windows-dist
           path: |
@@ -313,21 +321,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download Linux artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: optifi-linux-dist
           path: release-assets
 
       - name: Download Windows artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: optifi-windows-dist
           path: release-assets
 
       - name: Publish Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}-{1}', env.SERIES, github.run_number) }}
-          name: "OptiFi ${{ env.SERIES }} (${{ env.PROFILE }}) #${{ github.run_number }}"
-          generate_release_notes: true
-          files: release-assets/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}-{1}', env.SERIES, github.run_number) }}"
+          TITLE="OptiFi ${{ env.SERIES }} (${{ env.PROFILE }}) #${{ github.run_number }}"
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "${TITLE}" \
+              --generate-notes
+          fi

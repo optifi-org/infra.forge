@@ -100,7 +100,9 @@ def cmd_build(args: argparse.Namespace) -> int:
     import shutil
 
     ctx = load_forge_context(FORGE_ROOT, args.series, args.profile, target_os=args.os)
-    warnings = validate_context(ctx)
+    need_key = (not args.no_encrypt) and (not args.firmware_only)
+    need_wifi_warn = (not args.prebuilt_firmware_dir) and (not os.environ.get("CI"))
+    warnings = validate_context(ctx, require_archive_key=need_key, warn_default_wifi=need_wifi_warn)
     for w in warnings:
         print(f"[BUILD] WARNING: {w}")
 

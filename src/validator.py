@@ -11,7 +11,11 @@ class ValidationError(RuntimeError):
     pass
 
 
-def validate_context(ctx: ForgeContext) -> list[str]:
+def validate_context(
+    ctx: ForgeContext,
+    require_archive_key: bool = True,
+    warn_default_wifi: bool = True,
+) -> list[str]:
     warnings: list[str] = []
 
     if ctx.target_os not in ("linux", "windows"):
@@ -43,13 +47,13 @@ def validate_context(ctx: ForgeContext) -> list[str]:
         raise ValidationError("static_ip and gateway_ip cannot be identical.")
 
     wifi = ctx.secrets.get("wifi", {})
-    if not wifi.get("ssid"):
+    if warn_default_wifi and not wifi.get("ssid"):
         warnings.append(
             "No custom Wi-Fi SSID configured (configs/secrets.local.toml or OPTIFI_WIFI_SSID); "
             "firmware will use its compiled default SSID."
         )
 
-    if ctx.packager.get("encrypt", True) and not ctx.secrets.get("security", {}).get("archive_key"):
+    if require_archive_key and ctx.packager.get("encrypt", True) and not ctx.secrets.get("security", {}).get("archive_key"):
         warnings.append(
             "No archive_key set in secrets.local.toml or OPTIFI_ARCHIVE_KEY; "
             "packager will prompt or require --no-encrypt."

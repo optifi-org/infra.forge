@@ -112,6 +112,7 @@ def package_bundle(
         "FIRMWARE_BIN_NAME": firmware_bin_name,
         "BAUD_RATE": baud_rate,
         "ENGINE_BIN_NAME": engine_bin_name,
+        "FLASHER_BIN_NAME": flasher_bin_name,
         "APP_BIN_NAME": app_bin_name,
         "IPC_PATH": ipc_path,
         "LINUX_ADAPTER_NAME": ctx.network.get("linux_adapter", "optifi0"),

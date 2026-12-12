@@ -7,8 +7,23 @@ set -euo pipefail
 
 BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FIRMWARE_BIN="$BUNDLE_DIR/firmware/${FIRMWARE_BIN_NAME}"
+FLASHER_BIN="$BUNDLE_DIR/host/${FLASHER_BIN_NAME}"
 PORT="${1:-${OPTIFI_UART_PORT:-}}"
 BAUD="${BAUD_RATE}"
+
+if [ -x "$FLASHER_BIN" ]; then
+  if [ "$BAUD" = "921600" ]; then
+    BAUD="460800"
+  fi
+  echo "[FLASH] Flashing ${SERIES_DISPLAY} via native $FLASHER_BIN @ ${BAUD}..."
+  if [ -n "$PORT" ]; then
+    "$FLASHER_BIN" --bin "$FIRMWARE_BIN" --port "$PORT" --baud "$BAUD"
+  else
+    "$FLASHER_BIN" --bin "$FIRMWARE_BIN" --baud "$BAUD"
+  fi
+  echo "[FLASH] Complete."
+  exit 0
+fi
 
 if [ -z "$PORT" ]; then
   for candidate in /dev/ttyUSB0 /dev/ttyACM0; do

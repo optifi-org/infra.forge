@@ -3,13 +3,34 @@
 # External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
 
 param(
-    [string]$Port = $env:OPTIFI_UART_PORT
+    [string]$Port = $env:OPTIFI_UART_PORT,
+    [switch]$NoReset
 )
 
 $ErrorActionPreference = "Stop"
 $BundleDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
 $FirmwareBin = Join-Path $BundleDir "firmware\${FIRMWARE_BIN_NAME}"
+$FlasherExe = if ("${FLASHER_BIN_NAME}") { Join-Path $BundleDir "host\${FLASHER_BIN_NAME}" } else { Join-Path $BundleDir "host\optifi-flash.exe" }
 $Baud = "${BAUD_RATE}"
+
+if (Test-Path $FlasherExe) {
+    if ($Baud -eq "921600") { $Baud = "460800" }
+    $flashArgs = @("--bin", $FirmwareBin, "--baud", $Baud)
+    if (-not [string]::IsNullOrWhiteSpace($Port)) {
+        $flashArgs += @("--port", $Port)
+    }
+    if ($NoReset) {
+        $flashArgs += "--no-reset"
+    }
+    Write-Host "[FLASH] Flashing ${SERIES_DISPLAY} via native $FlasherExe @ $Baud..." -ForegroundColor Cyan
+    & $FlasherExe @flashArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "[FLASH] Native flasher failed with exit code $LASTEXITCODE."
+        exit $LASTEXITCODE
+    }
+    Write-Host "[FLASH] Complete." -ForegroundColor Green
+    exit 0
+}
 
 if ([string]::IsNullOrWhiteSpace($Port)) {
     $Ports = [System.IO.Ports.SerialPort]::GetPortNames()
@@ -25,4 +46,8 @@ if ([string]::IsNullOrWhiteSpace($Port)) {
 
 Write-Host "[FLASH] Flashing ${SERIES_DISPLAY} ($FirmwareBin) to $Port @ $Baud..." -ForegroundColor Cyan
 python -m esptool --chip esp32s3 --port $Port --baud $Baud write_flash -z 0x0 $FirmwareBin
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "[FLASH] esptool failed with exit code $LASTEXITCODE."
+    exit $LASTEXITCODE
+}
 Write-Host "[FLASH] Complete." -ForegroundColor Green

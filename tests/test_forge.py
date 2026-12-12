@@ -61,6 +61,8 @@ class TestForge(unittest.TestCase):
         ctx = load_forge_context(FORGE_ROOT, "velocity", "performance", target_os="linux", build_number=7)
         warnings = validate_context(ctx)
         self.assertIsInstance(warnings, list)
+        no_warn = validate_context(ctx, require_archive_key=False, warn_default_wifi=False)
+        self.assertEqual(no_warn, [])
 
         bad_ctx = load_forge_context(FORGE_ROOT, "velocity", "balanced", target_os="macos", build_number=1)
         with self.assertRaises(ValidationError):
@@ -474,6 +476,40 @@ class TestForge(unittest.TestCase):
                 self.assertIn("InsideCompressed=1", sed_text)
                 self.assertIn('="optifi-flash.exe"', sed_text)
                 self.assertNotIn('="host\\optifi-flash.exe"', sed_text)
+
+                win_ctx = load_forge_context(FORGE_ROOT, "velocity", "balanced", target_os="windows", build_number=12)
+                win_bundle = package_bundle(
+                    ctx=win_ctx,
+                    short_hash="win1234",
+                    component_shas={"core_engine": "1", "app_rust": "2", "firmware_esp32s3": "3"},
+                    results=[
+                        BuildArtifactResult(
+                            component_id="core_engine",
+                            role="engine",
+                            host_files=[stage_win / "host" / "optifi-core-engine.exe", stage_win / "host" / "optifi-flash.exe"],
+                        ),
+                        BuildArtifactResult(component_id="app_rust", role="app", host_files=[stage_win / "host" / "optifi-app-rust.exe"]),
+                        BuildArtifactResult(component_id="firmware_esp32s3", role="firmware", firmware_merged_bin=stage_win / "firmware" / "optifi.bin"),
+                    ],
+                    fmt="ofpkg",
+                    passphrase=None,
+                )
+                try:
+                    ext_win = root / "ext_win_ofpkg"
+                    verify_and_extract_bundle(win_bundle, ext_win, current_os="windows", passphrase=None)
+                    flash_ps1 = (ext_win / "scripts" / "flash.ps1").read_text(encoding="utf-8")
+                    launch_ps1 = (ext_win / "scripts" / "launch.ps1").read_text(encoding="utf-8")
+                    self.assertIn("optifi-flash.exe", flash_ps1)
+                    self.assertIn("$LASTEXITCODE", flash_ps1)
+                    self.assertIn("WindowsBuiltInRole]::Administrator", launch_ps1)
+                    self.assertIn("--oflog", launch_ps1)
+                    self.assertIn("HasExited", launch_ps1)
+                finally:
+                    if win_bundle.exists():
+                        win_bundle.unlink()
+                    sha_win = win_bundle.with_suffix(".ofpkg.sha256")
+                    if sha_win.exists():
+                        sha_win.unlink()
 
 
 if __name__ == "__main__":

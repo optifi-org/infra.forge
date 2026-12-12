@@ -14,6 +14,7 @@ import secrets
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from typing import Any
@@ -244,6 +245,9 @@ class OptiContainerArchiver(BaseArchiver):
                 target = (dest_dir / member.name).resolve()
                 if not str(target).startswith(str(dest_dir.resolve())):
                     raise ValueError(f"Unsafe archive path detected: {member.name}")
-            tf.extractall(dest_dir)
+            if sys.version_info >= (3, 12):
+                tf.extractall(dest_dir, filter="data")
+            else:
+                tf.extractall(dest_dir)
 
         return header_meta

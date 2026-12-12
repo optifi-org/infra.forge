@@ -7,27 +7,49 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$Principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host "[LAUNCH] Elevating to Administrator for Wintun bridge..." -ForegroundColor Cyan
+    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$($MyInvocation.MyCommand.Definition)`"")
+    if ($UartPort) { $argList += @("-UartPort", "`"$UartPort`"") }
+    Start-Process powershell.exe -Verb RunAs -ArgumentList ($argList -join " ")
+    exit 0
+}
+
 $BundleDir = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
 $SessionId = Get-Date -Format "yyyyMMdd-HHmmss"
 $LogDir = Join-Path $BundleDir "logs\${SERIES_NAME}-$SessionId"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
 $EngineBin = Join-Path $BundleDir "host\${ENGINE_BIN_NAME}"
+$EngineWorkDir = Split-Path -Parent $EngineBin
 $AppBin = Join-Path $BundleDir "host\${APP_BIN_NAME}"
 
+$OflogPath = Join-Path $LogDir "session.oflog"
 $EngineLog = Join-Path $LogDir "engine.log"
 $EngineErr = Join-Path $LogDir "engine.err.log"
 $AppLog = Join-Path $LogDir "app.log"
 $AppErr = Join-Path $LogDir "app.err.log"
 
 Write-Host "[LAUNCH] Starting core/engine -> $EngineLog" -ForegroundColor Cyan
-$EngineProc = Start-Process -FilePath $EngineBin -RedirectStandardOutput $EngineLog -RedirectStandardError $EngineErr -PassThru -NoNewWindow
+$EngineProc = Start-Process -FilePath $EngineBin -ArgumentList @("--oflog", "`"$OflogPath`"") -WorkingDirectory $EngineWorkDir -RedirectStandardOutput $EngineLog -RedirectStandardError $EngineErr -PassThru -WindowStyle Minimized
 
 try {
     Start-Sleep -Seconds 2
+    if ($EngineProc.HasExited) {
+        Write-Host "[ERROR] core/engine exited prematurely (code $($EngineProc.ExitCode))." -ForegroundColor Red
+        if (Test-Path $EngineLog) { Get-Content $EngineLog }
+        if (Test-Path $EngineErr) { Get-Content $EngineErr }
+        exit 1
+    }
+
     if (-not [string]::IsNullOrWhiteSpace("${APP_BIN_NAME}") -and (Test-Path $AppBin)) {
         Write-Host "[LAUNCH] Starting ${SERIES_DISPLAY} UI -> $AppLog" -ForegroundColor Cyan
-        $AppProc = Start-Process -FilePath $AppBin -RedirectStandardOutput $AppLog -RedirectStandardError $AppErr -PassThru -Wait
+        $AppProc = Start-Process -FilePath $AppBin -WorkingDirectory $EngineWorkDir -RedirectStandardOutput $AppLog -RedirectStandardError $AppErr -PassThru -Wait
+        if ($AppProc.ExitCode -ne 0) {
+            Write-Host "[WARN] UI exited with code $($AppProc.ExitCode)" -ForegroundColor Yellow
+            if (Test-Path $AppErr) { Get-Content $AppErr }
+        }
     } else {
         Write-Host "[LAUNCH] Headless mode (${SERIES_NAME}). Press Ctrl+C to stop."
         $EngineProc.WaitForExit()
@@ -36,5 +58,12 @@ try {
     if ($EngineProc -and -not $EngineProc.HasExited) {
         Stop-Process -Id $EngineProc.Id -Force -ErrorAction SilentlyContinue
     }
-    Write-Host "[LAUNCH] Logs saved in $LogDir" -ForegroundColor Green
+    Get-NetRoute -DestinationPrefix "8.8.8.8/32" -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
+    $a = Get-NetAdapter | Where-Object { $_.InterfaceDescription -like "OptiFi Tunnel*" -or $_.Name -like "OptiFi*" } -ErrorAction SilentlyContinue
+    if ($a) {
+        Get-NetRoute -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
+        Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue
+    }
+    Clear-DnsClientCache -ErrorAction SilentlyContinue
+    Write-Host "[LAUNCH] Host routes restored & logs saved in $LogDir" -ForegroundColor Green
 }
