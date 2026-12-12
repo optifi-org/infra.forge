@@ -19,6 +19,7 @@ OFLOG_RECORD_FMT = "<IBBH"
 LOG_BIN_FMT = "<IHBB3i"
 WIFI_BIN_FMT = "<Bbh4sII33s3s"
 SYS_BIN_FMT = "<7I"
+SYS_BIN_EXT_FMT = "<12I8H4B"
 HOST_STATS_FMT = "<12QB"
 LATENCY_SAMPLE_FMT = "<IIHHBB"
 
@@ -27,6 +28,7 @@ OFLOG_RECORD_SIZE = struct.calcsize(OFLOG_RECORD_FMT)       # 8
 LOG_BIN_SIZE = struct.calcsize(LOG_BIN_FMT)                 # 20
 WIFI_BIN_SIZE = struct.calcsize(WIFI_BIN_FMT)               # 52
 SYS_BIN_SIZE = struct.calcsize(SYS_BIN_FMT)                 # 28
+SYS_BIN_EXT_SIZE = struct.calcsize(SYS_BIN_EXT_FMT)         # 68
 HOST_STATS_SIZE = struct.calcsize(HOST_STATS_FMT)           # 97
 LATENCY_SAMPLE_SIZE = struct.calcsize(LATENCY_SAMPLE_FMT)   # 14
 
@@ -34,6 +36,8 @@ SOURCE_NAMES = {0: "HOST", 1: "ESP32"}
 LEVEL_NAMES = {0: "ERR", 1: "WARN", 2: "INFO", 3: "DEBUG"}
 TAG_NAMES = {0: "CORE", 1: "USB", 2: "WIFI", 3: "BRIDGE", 4: "NET"}
 PROTO_NAMES = {0: "OTHER", 1: "ARP", 2: "IPV4", 3: "ICMP", 4: "TCP", 5: "UDP", 6: "DNS", 7: "IPV6"}
+POWER_MODE_NAMES = {0: "PERF", 1: "BAL", 2: "BATT"}
+CRED_SRC_NAMES = {0: "NONE", 1: "NVS", 2: "BUILD", 3: "DYN"}
 
 
 @dataclass
@@ -83,6 +87,9 @@ def format_log_event(event_id: int, args: tuple[int, int, int]) -> str:
         return f"ESP32 USB packet pool exhausted drops={a0}"
     if event_id == 9:
         return f"ESP32 LwIP oversize frame len={a0}"
+    if event_id == 10:
+        src = CRED_SRC_NAMES.get(a0, str(a0))
+        return f"ESP32 Wi-Fi config updated | src={src} ssid_len={a1} err={a2}"
     if event_id == 100:
         return "Core engine initialized"
     if event_id == 101:
@@ -98,6 +105,10 @@ def format_log_event(event_id: int, args: tuple[int, int, int]) -> str:
         return "Host sent Wi-Fi scan request"
     if event_id == 106:
         return f"Host dropped oversize frame len={a0}"
+    if event_id == 107:
+        return f"Host sent dynamic Wi-Fi config | ssid_len={a0}"
+    if event_id == 108:
+        return "Host cleared saved NVS Wi-Fi"
     return f"event_id={event_id} args=({a0}, {a1}, {a2})"
 
 
@@ -136,6 +147,52 @@ def decode_record(offset_ms: int, source: int, kind: int, payload: bytes) -> dic
                 f"[+{offset_ms / 1000.0:8.3f}s] [ESP32/WIFI] "
                 f"conn={int(bool(conn))} ssid={ssid!r} ip={ip_str} rssi={rssi}dBm "
                 f"reason={reason} rx={fw_rx} tx={fw_tx}"
+            ),
+        })
+    elif kind == 3 and len(payload) == SYS_BIN_EXT_SIZE:
+        (
+            int_free, int_total, int_min_free, int_largest_blk, dma_free,
+            psram_free, psram_total, psram_min_free,
+            app_b, part_b, flash_b, uptime_ms,
+            cpu_mhz, urx_hwm, utx_hwm, main_hwm,
+            pool_free, pool_total, nat_active, pool_drops,
+            power_mode, wifi_ch, cred_src, _reserved,
+        ) = struct.unpack(SYS_BIN_EXT_FMT, payload)
+        mode_str = POWER_MODE_NAMES.get(power_mode, f"M{power_mode}")
+        cred_str = CRED_SRC_NAMES.get(cred_src, f"C{cred_src}")
+        base.update({
+            "kind_name": "SYS_STATS",
+            "int_free": int_free,
+            "int_total": int_total,
+            "int_min_free": int_min_free,
+            "int_largest_blk": int_largest_blk,
+            "dma_free": dma_free,
+            "psram_free": psram_free,
+            "psram_total": psram_total,
+            "psram_min_free": psram_min_free,
+            "app_bytes": app_b,
+            "part_bytes": part_b,
+            "flash_bytes": flash_b,
+            "uptime_ms": uptime_ms,
+            "cpu_mhz": cpu_mhz,
+            "urx_stack_hwm": urx_hwm,
+            "utx_stack_hwm": utx_hwm,
+            "main_stack_hwm": main_hwm,
+            "usb_pool_free": pool_free,
+            "usb_pool_total": pool_total,
+            "nat_active": nat_active,
+            "pool_drops": pool_drops,
+            "power_mode": mode_str,
+            "wifi_channel": wifi_ch,
+            "cred_source": cred_str,
+            "text": (
+                f"[+{offset_ms / 1000.0:8.3f}s] [ESP32/SYS] "
+                f"SRAM free={int_free // 1024}KB/{int_total // 1024}KB(min={int_min_free // 1024}KB) "
+                f"PSRAM free={psram_free // 1024}KB/{psram_total // 1024}KB "
+                f"Flash={app_b // 1024}KB/{part_b // 1024}KB({flash_b // (1024 * 1024)}MB) "
+                f"CPU={cpu_mhz}MHz CH={wifi_ch} CRED={cred_str} MODE={mode_str} "
+                f"POOL={pool_free}/{pool_total}(drop={pool_drops}) NAT={nat_active} "
+                f"HWM=[urx:{urx_hwm} utx:{utx_hwm} main:{main_hwm}]"
             ),
         })
     elif kind == 3 and len(payload) == SYS_BIN_SIZE:
@@ -348,11 +405,20 @@ def format_summary_text(summary: OflogSummary) -> str:
         )
     if summary.latest_esp_sys:
         s = summary.latest_esp_sys
-        lines.append(
+        mem_line = (
             f"ESP32 Mem:    SRAM free={s['int_free']}B/{s['int_total']}B | "
             f"PSRAM free={s['psram_free']}B/{s['psram_total']}B | "
             f"App={s['app_bytes']}B/{s['part_bytes']}B (Flash {s['flash_bytes']}B)"
         )
+        if "int_min_free" in s:
+            mem_line += (
+                f"\nESP32 Health: CPU={s['cpu_mhz']}MHz CH={s['wifi_channel']} "
+                f"Mode={s['power_mode']} Cred={s['cred_source']} | "
+                f"MinSRAM={s['int_min_free']}B MaxBlk={s['int_largest_blk']}B DMA={s['dma_free']}B | "
+                f"Pool={s['usb_pool_free']}/{s['usb_pool_total']} Drops={s['pool_drops']} NAT={s['nat_active']} | "
+                f"Stacks(urx={s['urx_stack_hwm']}B utx={s['utx_stack_hwm']}B main={s['main_stack_hwm']}B)"
+            )
+        lines.append(mem_line)
     if summary.latest_host_stats:
         h = summary.latest_host_stats
         lines.append(

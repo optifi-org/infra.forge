@@ -19,6 +19,14 @@ from config_loader import ForgeContext, list_components, list_profiles, list_ser
 from drivers.base_driver import BuildArtifactResult  # noqa: E402
 from drivers.idf_driver import write_firmware_override_header  # noqa: E402
 from flasher import build_esptool_flash_command  # noqa: E402
+from forge import build_parser  # noqa: E402
+from installer import (  # noqa: E402
+    render_desktop_entry,
+    render_systemd_cleanup_script,
+    render_systemd_service,
+    render_udev_rule,
+    render_ui_launcher,
+)
 from oflog_reader import (  # noqa: E402
     HOST_STATS_FMT,
     LATENCY_SAMPLE_FMT,
@@ -26,8 +34,10 @@ from oflog_reader import (  # noqa: E402
     OFLOG_HEADER_FMT,
     OFLOG_MAGIC,
     OFLOG_RECORD_FMT,
+    SYS_BIN_EXT_FMT,
     SYS_BIN_FMT,
     WIFI_BIN_FMT,
+    format_summary_text,
     read_oflog,
 )
 from packager import package_bundle, verify_and_extract_bundle  # noqa: E402
@@ -273,6 +283,79 @@ class TestForge(unittest.TestCase):
             self.assertIn("TCP", records_with_pkt[4]["text"])
             self.assertIn("lat=120us", records_with_pkt[4]["text"])
             self.assertIn("DNS", records_with_pkt[5]["text"])
+
+    def test_oflog_reader_extended_68b_sys_and_events(self) -> None:
+        import struct
+
+        packed_sys = struct.pack(
+            SYS_BIN_EXT_FMT,
+            142000, 340000, 118000, 81920, 96000,
+            7950000, 8388608, 7900000,
+            820000, 1572864, 8388608, 45123,
+            240, 2100, 1950, 2400,
+            62, 64, 9, 1,
+            0, 6, 1, 0,
+        )
+        self.assertEqual(len(packed_sys), 68)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            oflog_file = Path(tmp) / "ext.oflog"
+            with oflog_file.open("wb") as f:
+                f.write(struct.pack(OFLOG_HEADER_FMT, OFLOG_MAGIC, 1, 16, 1700000000000))
+
+                def write_rec(offset_ms: int, src: int, kind: int, payload: bytes) -> None:
+                    f.write(struct.pack(OFLOG_RECORD_FMT, offset_ms, src, kind, len(payload)))
+                    f.write(payload)
+
+                write_rec(10, 1, 1, struct.pack(LOG_BIN_FMT, 10, 10, 2, 2, 1, 11, 0))
+                write_rec(20, 0, 1, struct.pack(LOG_BIN_FMT, 20, 107, 2, 2, 11, 1, 0))
+                write_rec(30, 0, 1, struct.pack(LOG_BIN_FMT, 30, 108, 1, 2, 0, 0, 0))
+                write_rec(40, 1, 3, packed_sys)
+
+            summary, records = read_oflog(oflog_file, include_packets=False)
+            self.assertEqual(summary.log_events, 3)
+            self.assertEqual(summary.sys_updates, 1)
+            self.assertIn("ESP32 Wi-Fi config updated | src=NVS ssid_len=11 err=0", records[0]["text"])
+            self.assertIn("Host sent dynamic Wi-Fi config | ssid_len=11", records[1]["text"])
+            self.assertIn("Host cleared saved NVS Wi-Fi", records[2]["text"])
+            self.assertEqual(summary.latest_esp_sys["cpu_mhz"], 240)
+            self.assertEqual(summary.latest_esp_sys["cred_source"], "NVS")
+            self.assertEqual(summary.latest_esp_sys["pool_drops"], 1)
+            text_summary = format_summary_text(summary)
+            self.assertIn("ESP32 Health: CPU=240MHz CH=6 Mode=PERF Cred=NVS", text_summary)
+            self.assertIn("Pool=62/64 Drops=1 NAT=9", text_summary)
+
+    def test_installer_rendering_and_cli_parser(self) -> None:
+        cleanup = render_systemd_cleanup_script("optifi0", "/tmp/optifi.sock")
+        self.assertIn('tuntap del dev "$ADAPTER" mode tap', cleanup)
+        self.assertIn("/tmp/optifi_resolv.bak", cleanup)
+        self.assertIn("/tmp/optifi_saved_routes.bak", cleanup)
+
+        svc = render_systemd_service(Path("/opt/optifi"), "optifi-core-engine", Path("/var/log/optifi"))
+        self.assertIn("ExecStartPre=-/opt/optifi/bin/optifi-cleanup.sh", svc)
+        self.assertIn("ExecStart=/opt/optifi/bin/optifi-core-engine --oflog /var/log/optifi/session.oflog", svc)
+        self.assertIn("ExecStopPost=-/opt/optifi/bin/optifi-cleanup.sh", svc)
+
+        udev = render_udev_rule("303A", "4001", systemctl_bin="/usr/bin/systemctl")
+        self.assertIn('ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="303a/4001/*"', udev)
+        self.assertIn('ENV{SYSTEMD_WANTS}="optifi-engine.service"', udev)
+        self.assertIn('ACTION=="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{PRODUCT}=="303a/4001/*"', udev)
+        self.assertIn("/usr/bin/systemctl --no-block stop optifi-engine.service", udev)
+
+        launcher = render_ui_launcher(Path("/opt/optifi"), "optifi-app-rust")
+        self.assertIn("exec /opt/optifi/bin/optifi-app-rust", launcher)
+        desktop = render_desktop_entry(Path("/usr/local/bin/optifi"), "OptiFi Velocity")
+        self.assertIn("Exec=/usr/local/bin/optifi", desktop)
+
+        parser = build_parser()
+        ins_args = parser.parse_args(["install", "--artifact", "dist/test.ofpkg", "--flash", "--port", "/dev/ttyUSB0"])
+        self.assertEqual(ins_args.command, "install")
+        self.assertTrue(ins_args.flash)
+        self.assertEqual(ins_args.port, "/dev/ttyUSB0")
+
+        un_args = parser.parse_args(["uninstall", "--purge-logs"])
+        self.assertEqual(un_args.command, "uninstall")
+        self.assertTrue(un_args.purge_logs)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -159,6 +160,22 @@ def run_synchronized_session(
             if sig is not None:
                 prev_handlers[sig] = signal.getsignal(sig)
                 signal.signal(sig, _handle_term)
+
+    if host_os != "windows" and shutil.which("systemctl"):
+        active = subprocess.run(
+            ["systemctl", "is-active", "--quiet", "optifi-engine.service"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if active.returncode == 0:
+            print("[RUN] Stopping active optifi-engine.service for foreground deploy session...")
+            stop_cmd = (
+                ["systemctl", "stop", "optifi-engine.service"]
+                if os.geteuid() == 0
+                else ["sudo", "systemctl", "stop", "optifi-engine.service"]
+            )
+            subprocess.run(stop_cmd, check=False)
 
     try:
         oflog_path = session_logs / "session.oflog"

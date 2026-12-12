@@ -27,6 +27,7 @@ from config_loader import (  # noqa: E402
 )
 from drivers import get_driver  # noqa: E402
 from flasher import detect_serial_port, flash_merged_firmware, wait_for_native_usb  # noqa: E402
+from installer import install_bundle, uninstall_bundle  # noqa: E402
 from oflog_reader import find_latest_oflog, follow_oflog, format_summary_text, read_oflog, to_json_payload  # noqa: E402
 from packager import get_archiver, package_bundle, verify_and_extract_bundle  # noqa: E402
 from repo_fetcher import compute_bundle_short_hash, get_repo_head_sha, resolve_component_dir  # noqa: E402
@@ -128,6 +129,30 @@ def _unpack_temp(artifact: Path, passphrase: str | None, tmp_dir: Path) -> dict:
     return verify_and_extract_bundle(artifact, tmp_dir, current_os=host_os, passphrase=passphrase)
 
 
+def _flash_from_manifest(
+    tmp_dir: Path,
+    manifest: dict,
+    host_os: str,
+    port_arg: str | None,
+    baud_arg: int | None,
+    no_reset: bool,
+    require_firmware: bool = False,
+) -> str | None:
+    entry = manifest.get("entry", {})
+    fw_name = entry.get("firmware")
+    if not fw_name:
+        if require_firmware:
+            raise RuntimeError("No firmware binary found in bundle manifest.")
+        return port_arg
+
+    port = detect_serial_port(host_os, port_arg)
+    baud = baud_arg if baud_arg is not None else entry.get("baud", 921600)
+    flash_merged_firmware(tmp_dir / "firmware" / fw_name, port=port, baud=baud, no_reset=no_reset)
+    usb = manifest.get("usb", {})
+    wait_for_native_usb(host_os, vid=usb.get("vid", "303A"), pid=usb.get("pid", "4001"))
+    return port
+
+
 def cmd_flash(args: argparse.Namespace) -> int:
     artifact = Path(args.artifact).resolve()
     passphrase = args.key or os.environ.get("OPTIFI_ARCHIVE_KEY")
@@ -137,15 +162,15 @@ def cmd_flash(args: argparse.Namespace) -> int:
         tmp_dir = Path(tmp)
         os.chmod(tmp_dir, 0o700)
         manifest = _unpack_temp(artifact, passphrase, tmp_dir)
-        fw_name = manifest.get("entry", {}).get("firmware")
-        if not fw_name:
-            raise RuntimeError("No firmware binary found in bundle manifest.")
-        fw_bin = tmp_dir / "firmware" / fw_name
-        port = detect_serial_port(host_os, args.port)
-        baud = args.baud if args.baud is not None else manifest.get("entry", {}).get("baud", 921600)
-        flash_merged_firmware(fw_bin, port=port, baud=baud, no_reset=args.no_reset)
-        usb = manifest.get("usb", {})
-        wait_for_native_usb(host_os, vid=usb.get("vid", "303A"), pid=usb.get("pid", "4001"))
+        _flash_from_manifest(
+            tmp_dir,
+            manifest,
+            host_os,
+            args.port,
+            args.baud,
+            args.no_reset,
+            require_firmware=True,
+        )
     return 0
 
 
@@ -158,16 +183,9 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         tmp_dir = Path(tmp)
         os.chmod(tmp_dir, 0o700)
         manifest = _unpack_temp(artifact, passphrase, tmp_dir)
-        entry = manifest.get("entry", {})
-        fw_name = entry.get("firmware")
         port = args.port
-
-        if not args.no_flash and fw_name:
-            port = detect_serial_port(host_os, args.port)
-            baud = args.baud if args.baud is not None else entry.get("baud", 921600)
-            flash_merged_firmware(tmp_dir / "firmware" / fw_name, port=port, baud=baud, no_reset=args.no_reset)
-            usb = manifest.get("usb", {})
-            wait_for_native_usb(host_os, vid=usb.get("vid", "303A"), pid=usb.get("pid", "4001"))
+        if not args.no_flash:
+            port = _flash_from_manifest(tmp_dir, manifest, host_os, args.port, args.baud, args.no_reset)
 
         run_synchronized_session(
             bundle_dir=tmp_dir,
@@ -176,6 +194,34 @@ def cmd_deploy(args: argparse.Namespace) -> int:
             host_os=host_os,
             uart_port=port,
         )
+    return 0
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    artifact = Path(args.artifact).resolve()
+    passphrase = args.key or os.environ.get("OPTIFI_ARCHIVE_KEY")
+    host_os = detect_host_os()
+
+    with tempfile.TemporaryDirectory(prefix="optifi_install_") as tmp:
+        tmp_dir = Path(tmp)
+        os.chmod(tmp_dir, 0o700)
+        manifest = _unpack_temp(artifact, passphrase, tmp_dir)
+        if args.flash:
+            _flash_from_manifest(
+                tmp_dir,
+                manifest,
+                host_os,
+                args.port,
+                args.baud,
+                args.no_reset,
+                require_firmware=True,
+            )
+        install_bundle(bundle_dir=tmp_dir, manifest=manifest, host_os=host_os)
+    return 0
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    uninstall_bundle(host_os=detect_host_os(), purge_logs=args.purge_logs)
     return 0
 
 
@@ -254,6 +300,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_dep.add_argument("--no-reset", action="store_true", help="Pass --before no_reset to esptool after manual BOOT+RST")
     p_dep.add_argument("--no-flash", action="store_true")
     p_dep.set_defaults(func=cmd_deploy)
+
+    p_inst = sub.add_parser("install", help="Install host engine service, USB udev auto-start, and optifi UI command")
+    p_inst.add_argument("--artifact", required=True)
+    p_inst.add_argument("--flash", action="store_true", help="Flash ESP32-S3 firmware before installing host services")
+    p_inst.add_argument("--port", default=None)
+    p_inst.add_argument("--key", default=None)
+    p_inst.add_argument("--baud", type=int, default=None)
+    p_inst.add_argument("--no-reset", action="store_true", help="Pass --before no_reset to esptool after manual BOOT+RST")
+    p_inst.set_defaults(func=cmd_install)
+
+    p_uninst = sub.add_parser("uninstall", help="Remove installed OptiFi systemd service, udev rule, and UI launcher")
+    p_uninst.add_argument("--purge-logs", action="store_true", help="Also delete /var/log/optifi session logs")
+    p_uninst.set_defaults(func=cmd_uninstall)
 
     p_logs = sub.add_parser("logs", help="Decode and inspect binary .oflog telemetry logs")
     p_logs.add_argument("--file", default=None, help="Path to session.oflog (defaults to newest session)")
