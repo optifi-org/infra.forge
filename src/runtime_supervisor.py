@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 SAVED_ROUTES_BACKUP = Path("/tmp/optifi_saved_routes.bak")
+SAVED_RESOLV_BACKUP = Path("/tmp/optifi_resolv.bak")
+GATEWAY_IP_DEFAULT = "10.137.137.2"
 
 
 def _stream_serial_to_file(port: str, log_path: Path, stop_event: threading.Event) -> None:
@@ -47,9 +49,11 @@ def _run_priv_cmd(args: list[str]) -> None:
 
 
 def cleanup_linux_network(adapter_name: str, ipc_sock: Path) -> None:
-    """Guarantee removal of leftover virtual routes/TAP/socket and restore default route if needed."""
+    """Guarantee removal of leftover virtual routes/TAP/socket and restore default route & DNS if needed."""
     _run_priv_cmd(["ip", "route", "del", "8.8.8.8/32", "dev", adapter_name])
     _run_priv_cmd(["ip", "route", "del", "default", "dev", adapter_name])
+    _run_priv_cmd(["ip", "neigh", "del", GATEWAY_IP_DEFAULT, "dev", adapter_name])
+    _run_priv_cmd(["resolvectl", "revert", adapter_name])
 
     link_probe = subprocess.run(
         ["ip", "link", "show", "dev", adapter_name],
@@ -67,6 +71,15 @@ def cleanup_linux_network(adapter_name: str, ipc_sock: Path) -> None:
             ipc_sock.unlink()
         except OSError:
             _run_priv_cmd(["rm", "-f", str(ipc_sock)])
+
+    if SAVED_RESOLV_BACKUP.exists():
+        resolv_target = Path("/etc/resolv.conf")
+        if not resolv_target.is_symlink():
+            _run_priv_cmd(["cp", "-a", str(SAVED_RESOLV_BACKUP), str(resolv_target)])
+        try:
+            SAVED_RESOLV_BACKUP.unlink()
+        except OSError:
+            _run_priv_cmd(["rm", "-f", str(SAVED_RESOLV_BACKUP)])
 
     routes_out = subprocess.run(
         ["ip", "-4", "route", "show", "default"],

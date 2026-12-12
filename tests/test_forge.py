@@ -173,6 +173,8 @@ class TestForge(unittest.TestCase):
             fake_sock.write_text("", encoding="utf-8")
             fake_bak = tmp_path / "saved_routes.bak"
             fake_bak.write_text("default via 192.168.88.1 dev wlan0 metric 600\n", encoding="utf-8")
+            fake_resolv_bak = tmp_path / "saved_resolv.bak"
+            fake_resolv_bak.write_text("nameserver 192.168.88.1\n", encoding="utf-8")
 
             calls: list[list[str]] = []
 
@@ -183,15 +185,22 @@ class TestForge(unittest.TestCase):
                 res.stdout = ""
                 return res
 
-            with mock.patch("runtime_supervisor.SAVED_ROUTES_BACKUP", fake_bak), mock.patch(
-                "runtime_supervisor.subprocess.run", side_effect=fake_run
+            with (
+                mock.patch("runtime_supervisor.SAVED_ROUTES_BACKUP", fake_bak),
+                mock.patch("runtime_supervisor.SAVED_RESOLV_BACKUP", fake_resolv_bak),
+                mock.patch("runtime_supervisor.subprocess.run", side_effect=fake_run),
             ):
                 cleanup_linux_network("optifi0", fake_sock)
 
             self.assertFalse(fake_sock.exists())
             self.assertFalse(fake_bak.exists())
+            self.assertFalse(fake_resolv_bak.exists())
             flat = [" ".join(c) for c in calls]
             self.assertTrue(any("route del default dev optifi0" in s for s in flat))
+            self.assertTrue(any("neigh del 10.137.137.2 dev optifi0" in s for s in flat))
+            self.assertTrue(any("resolvectl revert optifi0" in s for s in flat))
+            if not Path("/etc/resolv.conf").is_symlink():
+                self.assertTrue(any(f"cp -a {fake_resolv_bak} /etc/resolv.conf" in s for s in flat))
             self.assertTrue(any("route replace default via 192.168.88.1 dev wlan0 metric 600" in s for s in flat))
 
     def test_firmware_override_header_preserves_special_characters(self) -> None:
