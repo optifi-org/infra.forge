@@ -387,7 +387,16 @@ class TestForge(unittest.TestCase):
         )
         self.assertEqual(
             native_cmd,
-            ["/tmp/optifi-flash", "--bin", "/tmp/fw.bin", "--port", "/dev/ttyUSB0", "--baud", "460800", "--no-reset"],
+            [
+                str(Path("/tmp/optifi-flash")),
+                "--bin",
+                str(Path("/tmp/fw.bin")),
+                "--port",
+                "/dev/ttyUSB0",
+                "--baud",
+                "460800",
+                "--no-reset",
+            ],
         )
 
         with tempfile.TemporaryDirectory() as tmp:

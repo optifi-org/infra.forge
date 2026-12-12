@@ -270,12 +270,14 @@ jobs:
 
           Set-Location "$env:GITHUB_WORKSPACE\infra\forge"
           python -W error -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { throw "Forge Windows unit tests failed with exit code $LASTEXITCODE" }
           python src/forge.py build `
             --series "$env:SERIES" `
             --profile "$env:PROFILE" `
             --no-encrypt `
             --standalone `
             --prebuilt-firmware-dir "$env:GITHUB_WORKSPACE\prebuilt-firmware"
+          if ($LASTEXITCODE -ne 0) { throw "Forge Windows build failed with exit code $LASTEXITCODE" }
 
       - name: Verify Windows binaries, DLLs & standalone outputs
         shell: pwsh

@@ -45,7 +45,9 @@ def _stream_serial_to_file(port: str, log_path: Path, stop_event: threading.Even
 
 
 def _run_priv_cmd(args: list[str]) -> None:
-    cmd = args if os.geteuid() == 0 else ["sudo", "-n", *args]
+    geteuid = getattr(os, "geteuid", None)
+    is_root = callable(geteuid) and geteuid() == 0
+    cmd = args if is_root else ["sudo", "-n", *args]
     subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
