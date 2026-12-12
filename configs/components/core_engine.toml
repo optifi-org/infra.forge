@@ -6,7 +6,7 @@
 id = "core_engine"
 role = "engine"
 repo_url = "https://github.com/optifi-org/core.engine.git"
-default_ref = "docs/modular-documentation"
+default_ref = "main"
 local_path = "../../core/engine"
 driver = "cmake"
 supported_os = ["linux", "windows"]

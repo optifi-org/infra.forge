@@ -293,8 +293,8 @@ class TestForge(unittest.TestCase):
             7950000, 8388608, 7900000,
             820000, 1572864, 8388608, 45123,
             240, 2100, 1950, 2400,
-            62, 64, 9, 1,
-            0, 6, 1, 0,
+            270, 272, 9, 1,
+            0, 6, 2, 0,
         )
         self.assertEqual(len(packed_sys), 68)
 
@@ -307,7 +307,7 @@ class TestForge(unittest.TestCase):
                     f.write(struct.pack(OFLOG_RECORD_FMT, offset_ms, src, kind, len(payload)))
                     f.write(payload)
 
-                write_rec(10, 1, 1, struct.pack(LOG_BIN_FMT, 10, 10, 2, 2, 1, 11, 0))
+                write_rec(10, 1, 1, struct.pack(LOG_BIN_FMT, 10, 10, 2, 2, 2, 11, 0))
                 write_rec(20, 0, 1, struct.pack(LOG_BIN_FMT, 20, 107, 2, 2, 11, 1, 0))
                 write_rec(30, 0, 1, struct.pack(LOG_BIN_FMT, 30, 108, 1, 2, 0, 0, 0))
                 write_rec(40, 1, 3, packed_sys)
@@ -323,7 +323,12 @@ class TestForge(unittest.TestCase):
             self.assertEqual(summary.latest_esp_sys["pool_drops"], 1)
             text_summary = format_summary_text(summary)
             self.assertIn("ESP32 Health: CPU=240MHz CH=6 Mode=PERF Cred=NVS", text_summary)
-            self.assertIn("Pool=62/64 Drops=1 NAT=9", text_summary)
+            self.assertIn("Pool=270/272 Drops=1 NAT=9", text_summary)
+
+        perf_ctx = load_forge_context(FORGE_ROOT, "velocity", "performance", target_os="linux")
+        bal_ctx = load_forge_context(FORGE_ROOT, "velocity", "balanced", target_os="linux")
+        self.assertIn("OPTIFI_DEFAULT_DIAG_TRACE=0", perf_ctx.profile.get("cmake_defs", []))
+        self.assertIn("OPTIFI_DEFAULT_DIAG_TRACE=1", bal_ctx.profile.get("cmake_defs", []))
 
     def test_installer_rendering_and_cli_parser(self) -> None:
         cleanup = render_systemd_cleanup_script("optifi0", "/tmp/optifi.sock")

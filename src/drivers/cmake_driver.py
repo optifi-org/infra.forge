@@ -46,6 +46,9 @@ class CmakeDriver(BaseDriver):
         if ctx.usb.get("pid"):
             cmake_args.append(f"-DOPTIFI_USB_PID_OVERRIDE={ctx.usb['pid']}")
 
+        for macro_def in ctx.profile.get("cmake_defs", []):
+            cmake_args.append(f"-D{macro_def}")
+
         if shutil.which("ninja"):
             cmake_args.extend(["-G", "Ninja"])
 

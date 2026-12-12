@@ -6,7 +6,11 @@
 name = "battery"
 cmake_build_type = "MinSizeRel"
 enable_debug_logs = false
+cmake_defs = [
+    "OPTIFI_DEFAULT_DIAG_TRACE=0"
+]
 sdkconfig_overrides = [
     "CONFIG_ESP32S3_DEFAULT_CPU_FREQ_160=y",
-    "CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=160"
+    "CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=160",
+    "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y"
 ]

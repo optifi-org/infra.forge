@@ -37,7 +37,7 @@ LEVEL_NAMES = {0: "ERR", 1: "WARN", 2: "INFO", 3: "DEBUG"}
 TAG_NAMES = {0: "CORE", 1: "USB", 2: "WIFI", 3: "BRIDGE", 4: "NET"}
 PROTO_NAMES = {0: "OTHER", 1: "ARP", 2: "IPV4", 3: "ICMP", 4: "TCP", 5: "UDP", 6: "DNS", 7: "IPV6"}
 POWER_MODE_NAMES = {0: "PERF", 1: "BAL", 2: "BATT"}
-CRED_SRC_NAMES = {0: "NONE", 1: "NVS", 2: "BUILD", 3: "DYN"}
+CRED_SRC_NAMES = {0: "NONE", 1: "BUILD", 2: "NVS", 3: "DYN"}
 
 
 @dataclass

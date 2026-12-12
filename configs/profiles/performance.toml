@@ -6,8 +6,13 @@
 name = "performance"
 cmake_build_type = "Release"
 enable_debug_logs = false
+cmake_defs = [
+    "OPTIFI_DEFAULT_DIAG_TRACE=0"
+]
 sdkconfig_overrides = [
     "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y",
     "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240",
-    "CONFIG_COMPILER_OPTIMIZATION_PERF=y"
+    "CONFIG_COMPILER_OPTIMIZATION_PERF=y",
+    "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y",
+    "CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096"
 ]

@@ -6,4 +6,10 @@
 name = "balanced"
 cmake_build_type = "Release"
 enable_debug_logs = false
-sdkconfig_overrides = []
+cmake_defs = [
+    "OPTIFI_DEFAULT_DIAG_TRACE=1"
+]
+sdkconfig_overrides = [
+    "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y",
+    "CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096"
+]
