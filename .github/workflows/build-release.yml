@@ -92,6 +92,7 @@ jobs:
           elif [ -f /opt/esp/idf/export.sh ]; then
             . /opt/esp/idf/export.sh
           fi
+          python3 -c "import tomllib" 2>/dev/null || python3 -m pip install --no-cache-dir -q tomli
           mkdir -p "${GITHUB_WORKSPACE}/prebuilt-firmware"
           cd infra/forge
           ./forge.sh build \

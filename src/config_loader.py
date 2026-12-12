@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import os
 import platform
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11 (e.g., ESP-IDF v5.3 container Python 3.10)
+    import tomli as tomllib  # type: ignore[no-redef]
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
