@@ -12,5 +12,5 @@ driver = "cmake"
 supported_os = ["linux", "windows"]
 
 [artifacts]
-linux = ["build/optifi-core-engine"]
-windows = ["build/optifi-core-engine.exe", "build/*.dll"]
+linux = ["build/optifi-core-engine", "build/optifi-flash"]
+windows = ["build/optifi-core-engine.exe", "build/optifi-flash.exe", "build/*.dll"]

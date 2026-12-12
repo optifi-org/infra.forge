@@ -72,9 +72,29 @@ class CmakeDriver(BaseDriver):
                     host_files.append(p)
 
         if ctx.target_os == "windows":
-            wintun_in_repo = repo_dir / "build" / "wintun.dll"
-            if wintun_in_repo.exists():
-                host_files.append(wintun_in_repo)
+            wintun_candidates = [
+                repo_dir / "build" / "wintun.dll",
+                repo_dir / "third-party" / "wintun" / "wintun.dll",
+                ctx.forge_root / "third-party" / "wintun" / "wintun.dll",
+            ]
+            seen_names = {p.name.lower() for p in host_files}
+            for cand in wintun_candidates:
+                if cand.is_file() and "wintun.dll" not in seen_names:
+                    host_files.append(cand)
+                    seen_names.add("wintun.dll")
+                    break
+
+            for dll_name in ("libusb-1.0.dll",):
+                if dll_name.lower() in seen_names:
+                    continue
+                for env_var in ("MINGW_PREFIX",):
+                    prefix = os.environ.get(env_var)
+                    if prefix:
+                        p = Path(prefix) / "bin" / dll_name
+                        if p.is_file():
+                            host_files.append(p)
+                            seen_names.add(dll_name.lower())
+                            break
 
         return BuildArtifactResult(
             component_id=comp.component_id,

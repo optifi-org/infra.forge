@@ -18,8 +18,9 @@ from archivers.opti_container import OptiContainerArchiver  # noqa: E402
 from config_loader import ForgeContext, list_components, list_profiles, list_series, load_forge_context  # noqa: E402
 from drivers.base_driver import BuildArtifactResult  # noqa: E402
 from drivers.idf_driver import write_firmware_override_header  # noqa: E402
-from flasher import build_esptool_flash_command  # noqa: E402
+from flasher import build_esptool_flash_command, build_native_flash_command  # noqa: E402
 from forge import build_parser  # noqa: E402
+from standalone_packager import package_standalone_bundle  # noqa: E402
 from installer import (  # noqa: E402
     render_desktop_entry,
     render_systemd_cleanup_script,
@@ -357,10 +358,108 @@ class TestForge(unittest.TestCase):
         self.assertEqual(ins_args.command, "install")
         self.assertTrue(ins_args.flash)
         self.assertEqual(ins_args.port, "/dev/ttyUSB0")
+        self.assertIn("nmcli general reload dns-full", cleanup)
 
+        build_args = parser.parse_args(["build", "--series", "velocity", "--standalone", "--no-encrypt"])
+        self.assertTrue(build_args.standalone)
+        sa_args = parser.parse_args(["pack-standalone", "--artifact", "dist/test.ofpkg"])
+        self.assertEqual(sa_args.command, "pack-standalone")
         un_args = parser.parse_args(["uninstall", "--purge-logs"])
         self.assertEqual(un_args.command, "uninstall")
         self.assertTrue(un_args.purge_logs)
+
+    def test_standalone_linux_and_windows_packager_roundtrip(self) -> None:
+        import json
+        import subprocess
+        import zipfile
+
+        native_cmd = build_native_flash_command(
+            Path("/tmp/optifi-flash"), Path("/tmp/fw.bin"), "/dev/ttyUSB0", baud=460800, no_reset=True
+        )
+        self.assertEqual(
+            native_cmd,
+            ["/tmp/optifi-flash", "--bin", "/tmp/fw.bin", "--port", "/dev/ttyUSB0", "--baud", "460800", "--no-reset"],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage_linux = root / "stage_linux"
+            (stage_linux / "host").mkdir(parents=True)
+            (stage_linux / "firmware").mkdir(parents=True)
+            (stage_linux / "host" / "optifi-core-engine").write_bytes(b"ENG")
+            (stage_linux / "host" / "optifi-app-rust").write_bytes(b"APP")
+            (stage_linux / "host" / "optifi-flash").write_bytes(b"FLS")
+            (stage_linux / "firmware" / "optifi.bin").write_bytes(b"FW")
+            linux_manifest = {
+                "artifact_id": "velocity-linux-0001-deadbee",
+                "series": "velocity",
+                "display_name": "OptiFi Velocity",
+                "os": "linux",
+                "usb": {"vid": "303A", "pid": "4001"},
+                "network": {"linux_adapter": "optifi0", "linux_ipc_path": "/tmp/optifi.sock", "gateway_ip": "10.137.137.2"},
+                "entry": {
+                    "engine": "optifi-core-engine",
+                    "flasher": "optifi-flash",
+                    "app": "optifi-app-rust",
+                    "firmware": "optifi.bin",
+                    "baud": 921600,
+                },
+            }
+            (stage_linux / "manifest.json").write_text(json.dumps(linux_manifest), encoding="utf-8")
+
+            out_dir = root / "dist"
+            out_files = package_standalone_bundle(stage_linux, linux_manifest, out_dir)
+            self.assertEqual(len(out_files), 1)
+            run_file = out_files[0]
+            self.assertEqual(run_file.name, "velocity-linux-0001-deadbee.run")
+            self.assertTrue(run_file.with_suffix(".run.sha256").exists())
+
+            help_res = subprocess.run([str(run_file), "--help"], capture_output=True, text=True, check=True)
+            self.assertIn("Run and Play", help_res.stdout)
+            inspect_res = subprocess.run([str(run_file), "--inspect"], capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(inspect_res.stdout)["artifact_id"], "velocity-linux-0001-deadbee")
+
+            ext_dir = root / "extracted"
+            subprocess.run([str(run_file), "--extract-dir", str(ext_dir)], check=True)
+            self.assertEqual((ext_dir / "host" / "optifi-flash").read_bytes(), b"FLS")
+            self.assertTrue((ext_dir / "install" / "optifi-cleanup.sh").exists())
+            self.assertTrue((ext_dir / "install" / "optifi-engine.service").exists())
+
+            # Windows portable zip + batch + IExpress directive generation
+            stage_win = root / "stage_win"
+            (stage_win / "host").mkdir(parents=True)
+            (stage_win / "firmware").mkdir(parents=True)
+            (stage_win / "host" / "optifi-core-engine.exe").write_bytes(b"WENG")
+            (stage_win / "host" / "optifi-app-rust.exe").write_bytes(b"WAPP")
+            (stage_win / "host" / "optifi-flash.exe").write_bytes(b"WFLS")
+            (stage_win / "host" / "wintun.dll").write_bytes(b"WTUN")
+            (stage_win / "firmware" / "optifi.bin").write_bytes(b"WFW")
+            win_manifest = {
+                "artifact_id": "velocity-windows-0001-deadbee",
+                "series": "velocity",
+                "display_name": "OptiFi Velocity",
+                "os": "windows",
+                "entry": {
+                    "engine": "optifi-core-engine.exe",
+                    "flasher": "optifi-flash.exe",
+                    "app": "optifi-app-rust.exe",
+                    "firmware": "optifi.bin",
+                    "baud": 921600,
+                },
+            }
+            (stage_win / "manifest.json").write_text(json.dumps(win_manifest), encoding="utf-8")
+
+            win_out = package_standalone_bundle(stage_win, win_manifest, out_dir)
+            zip_file = win_out[0]
+            self.assertEqual(zip_file.name, "velocity-windows-0001-deadbee-win64.zip")
+            with zipfile.ZipFile(zip_file, "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("velocity-windows-0001-deadbee/OptiFi-RunAndPlay.bat", names)
+                self.assertIn("velocity-windows-0001-deadbee/OptiFi-Flash.bat", names)
+                self.assertIn("velocity-windows-0001-deadbee/OptiFi-Cleanup.bat", names)
+                self.assertIn("velocity-windows-0001-deadbee/iexpress_build.sed", names)
+                self.assertIn("velocity-windows-0001-deadbee/host/optifi-flash.exe", names)
+                self.assertIn("velocity-windows-0001-deadbee/host/wintun.dll", names)
 
 
 if __name__ == "__main__":

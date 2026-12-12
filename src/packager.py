@@ -73,6 +73,7 @@ def package_bundle(
     scripts_dir.mkdir(parents=True, exist_ok=True)
 
     engine_bin_name = ""
+    flasher_bin_name = ""
     app_bin_name = ""
     firmware_bin_name = ""
 
@@ -81,7 +82,10 @@ def package_bundle(
             dst = host_dir / src_file.name
             shutil.copy2(src_file, dst)
             if res.role == "engine" and not src_file.name.endswith(".dll"):
-                engine_bin_name = src_file.name
+                if "flash" in src_file.name.lower():
+                    flasher_bin_name = src_file.name
+                else:
+                    engine_bin_name = src_file.name
             elif res.role == "app":
                 app_bin_name = src_file.name
 
@@ -143,6 +147,7 @@ def package_bundle(
         "network": ctx.network,
         "entry": {
             "engine": engine_bin_name,
+            "flasher": flasher_bin_name,
             "app": app_bin_name,
             "firmware": firmware_bin_name,
             "baud": int(baud_rate),

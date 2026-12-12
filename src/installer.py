@@ -94,12 +94,14 @@ def render_systemd_cleanup_script(
         '  ip tuntap del dev "$ADAPTER" mode tap >/dev/null 2>&1 || true\n'
         'fi\n'
         'rm -f "$IPC_SOCK" >/dev/null 2>&1 || true\n'
-        'if [ -f /tmp/optifi_resolv.bak ]; then\n'
-        '  if [ ! -L /etc/resolv.conf ]; then\n'
+        'if [ ! -L /etc/resolv.conf ]; then\n'
+        '  if [ -f /tmp/optifi_resolv.bak ] && ! grep -q "# OptiFi daily-driver DNS" /tmp/optifi_resolv.bak >/dev/null 2>&1; then\n'
         '    cp -a /tmp/optifi_resolv.bak /etc/resolv.conf >/dev/null 2>&1 || true\n'
+        '  elif grep -q "# OptiFi daily-driver DNS" /etc/resolv.conf >/dev/null 2>&1; then\n'
+        '    rm -f /etc/resolv.conf >/dev/null 2>&1 || true\n'
         '  fi\n'
-        '  rm -f /tmp/optifi_resolv.bak >/dev/null 2>&1 || true\n'
         'fi\n'
+        'rm -f /tmp/optifi_resolv.bak >/dev/null 2>&1 || true\n'
         'if [ -f /tmp/optifi_saved_routes.bak ]; then\n'
         '  if ! ip -4 route show default | grep -qv "dev ${ADAPTER}"; then\n'
         '    while IFS= read -r rline; do\n'
@@ -108,6 +110,10 @@ def render_systemd_cleanup_script(
         '  fi\n'
         '  rm -f /tmp/optifi_saved_routes.bak >/dev/null 2>&1 || true\n'
         'fi\n'
+        'if command -v nmcli >/dev/null 2>&1; then\n'
+        '  nmcli general reload dns-full >/dev/null 2>&1 || true\n'
+        'fi\n'
+        'systemctl try-reload-or-restart systemd-resolved >/dev/null 2>&1 || true\n'
         "exit 0\n"
     )
 
@@ -221,6 +227,7 @@ def install_bundle(
 
     engine_name = entry.get("engine", "")
     app_name = entry.get("app", "")
+    flasher_name = entry.get("flasher", "")
     adapter_name = network.get("linux_adapter", "optifi0")
     ipc_sock = network.get("linux_ipc_path", "/tmp/optifi.sock")
     gateway_ip = network.get("gateway_ip", "10.137.137.2")
@@ -244,6 +251,11 @@ def install_bundle(
     bin_dir = install_root / "bin"
     _priv_run(["install", "-d", "-m", "0755", str(bin_dir), str(log_dir)])
     _priv_install_file(engine_src, bin_dir / engine_name, "0755")
+
+    if flasher_name:
+        flasher_src = bundle_dir / "host" / flasher_name
+        if flasher_src.exists():
+            _priv_install_file(flasher_src, bin_dir / flasher_name, "0755")
 
     manifest_src = bundle_dir / "manifest.json"
     if manifest_src.exists():

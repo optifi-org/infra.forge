@@ -32,6 +32,7 @@ from oflog_reader import find_latest_oflog, follow_oflog, format_summary_text, r
 from packager import get_archiver, package_bundle, verify_and_extract_bundle  # noqa: E402
 from repo_fetcher import compute_bundle_short_hash, get_repo_head_sha, resolve_component_dir  # noqa: E402
 from runtime_supervisor import run_synchronized_session  # noqa: E402
+from standalone_packager import package_standalone_bundle  # noqa: E402
 from validator import ValidationError, validate_context  # noqa: E402
 
 
@@ -107,8 +108,17 @@ def cmd_build(args: argparse.Namespace) -> int:
         fmt=args.format,
         passphrase=passphrase,
     )
-    commit_build_number(FORGE_ROOT, ctx.build_number)
     print(f"[BUILD] SUCCESS -> {out_archive}")
+
+    if args.standalone:
+        build_tag = f"{ctx.build_number:04d}"
+        artifact_stem = f"{ctx.series_name}-{ctx.target_os}-{build_tag}-{short_hash}"
+        stage_dir = FORGE_ROOT / ".cache" / "staging" / artifact_stem
+        manifest = json.loads((stage_dir / "manifest.json").read_text(encoding="utf-8"))
+        for sa in package_standalone_bundle(stage_dir, manifest, FORGE_ROOT / "dist"):
+            print(f"[BUILD] STANDALONE -> {sa}")
+
+    commit_build_number(FORGE_ROOT, ctx.build_number)
     return 0
 
 
@@ -147,7 +157,15 @@ def _flash_from_manifest(
 
     port = detect_serial_port(host_os, port_arg)
     baud = baud_arg if baud_arg is not None else entry.get("baud", 921600)
-    flash_merged_firmware(tmp_dir / "firmware" / fw_name, port=port, baud=baud, no_reset=no_reset)
+    flasher_name = entry.get("flasher", "")
+    flasher_bin = (tmp_dir / "host" / flasher_name) if flasher_name else None
+    flash_merged_firmware(
+        tmp_dir / "firmware" / fw_name,
+        port=port,
+        baud=baud,
+        no_reset=no_reset,
+        flasher_bin=flasher_bin,
+    )
     usb = manifest.get("usb", {})
     wait_for_native_usb(host_os, vid=usb.get("vid", "303A"), pid=usb.get("pid", "4001"))
     return port
@@ -225,6 +243,23 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pack_standalone(args: argparse.Namespace) -> int:
+    artifact = Path(args.artifact).resolve()
+    passphrase = args.key or os.environ.get("OPTIFI_ARCHIVE_KEY")
+    with tempfile.TemporaryDirectory(prefix="optifi_pack_sa_") as tmp:
+        tmp_dir = Path(tmp)
+        os.chmod(tmp_dir, 0o700)
+        info = get_archiver("7z" if artifact.suffix == ".7z" else "ofpkg").inspect(artifact)
+        if info.get("encrypted") and not passphrase and sys.stdin.isatty():
+            passphrase = getpass.getpass("Enter .ofpkg archive passphrase: ")
+        target_os = info.get("os") or detect_host_os()
+        manifest = verify_and_extract_bundle(artifact, tmp_dir, current_os=target_os, passphrase=passphrase)
+        out_dir = Path(args.out_dir).resolve() if args.out_dir else artifact.parent
+        for out_file in package_standalone_bundle(tmp_dir, manifest, out_dir):
+            print(f"[STANDALONE] SUCCESS -> {out_file}")
+    return 0
+
+
 def cmd_logs(args: argparse.Namespace) -> int:
     log_path = Path(args.file).resolve() if args.file else find_latest_oflog(FORGE_ROOT / "logs")
     if not log_path:
@@ -278,6 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--skip-tests", action="store_true")
     p_build.add_argument("--no-encrypt", action="store_true")
     p_build.add_argument("--key", default=None)
+    p_build.add_argument("--standalone", action="store_true", help="Also generate zero-dependency .run (Linux) / -win64.zip (Windows) bundle")
     p_build.set_defaults(func=cmd_build)
 
     p_ins = sub.add_parser("inspect", help="Inspect unencrypted .ofpkg container metadata")
@@ -321,6 +357,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_logs.add_argument("--follow", "-f", action="store_true", help="Live-tail an active .oflog stream")
     p_logs.add_argument("--json", action="store_true", help="Output decoded summary and records as JSON")
     p_logs.set_defaults(func=cmd_logs)
+
+    p_sa = sub.add_parser("pack-standalone", help="Convert an existing .ofpkg artifact into a zero-dependency Run-and-Play bundle")
+    p_sa.add_argument("--artifact", required=True)
+    p_sa.add_argument("--key", default=None)
+    p_sa.add_argument("--out-dir", default=None)
+    p_sa.set_defaults(func=cmd_pack_standalone)
 
     return parser
 

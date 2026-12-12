@@ -73,14 +73,27 @@ def cleanup_linux_network(adapter_name: str, ipc_sock: Path) -> None:
         except OSError:
             _run_priv_cmd(["rm", "-f", str(ipc_sock)])
 
+    resolv_target = Path("/etc/resolv.conf")
+    if not resolv_target.is_symlink():
+        restored = False
+        if SAVED_RESOLV_BACKUP.exists():
+            bak_text = SAVED_RESOLV_BACKUP.read_text(encoding="utf-8", errors="ignore")
+            if "# OptiFi daily-driver DNS" not in bak_text:
+                _run_priv_cmd(["cp", "-a", str(SAVED_RESOLV_BACKUP), str(resolv_target)])
+                restored = True
+        if not restored and resolv_target.exists():
+            cur_text = resolv_target.read_text(encoding="utf-8", errors="ignore")
+            if "# OptiFi daily-driver DNS" in cur_text:
+                _run_priv_cmd(["rm", "-f", str(resolv_target)])
     if SAVED_RESOLV_BACKUP.exists():
-        resolv_target = Path("/etc/resolv.conf")
-        if not resolv_target.is_symlink():
-            _run_priv_cmd(["cp", "-a", str(SAVED_RESOLV_BACKUP), str(resolv_target)])
         try:
             SAVED_RESOLV_BACKUP.unlink()
         except OSError:
             _run_priv_cmd(["rm", "-f", str(SAVED_RESOLV_BACKUP)])
+
+    if shutil.which("nmcli"):
+        _run_priv_cmd(["nmcli", "general", "reload", "dns-full"])
+    _run_priv_cmd(["systemctl", "try-reload-or-restart", "systemd-resolved"])
 
     routes_out = subprocess.run(
         ["ip", "-4", "route", "show", "default"],

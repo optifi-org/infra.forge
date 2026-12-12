@@ -59,15 +59,50 @@ def build_esptool_flash_command(
     return cmd
 
 
+def build_native_flash_command(
+    flasher_bin: Path,
+    firmware_bin: Path,
+    port: str,
+    baud: int = 460800,
+    no_reset: bool = False,
+) -> list[str]:
+    cmd = [
+        str(flasher_bin),
+        "--bin",
+        str(firmware_bin),
+        "--port",
+        port,
+        "--baud",
+        str(baud),
+    ]
+    if no_reset:
+        cmd.append("--no-reset")
+    return cmd
+
+
 def flash_merged_firmware(
     firmware_bin: Path,
     port: str,
     baud: int = 921600,
     chip: str = "esp32s3",
     no_reset: bool = False,
+    flasher_bin: Path | None = None,
 ) -> None:
     if not firmware_bin.exists():
         raise FileNotFoundError(f"Firmware binary not found: {firmware_bin}")
+
+    if flasher_bin and flasher_bin.exists():
+        native_baud = 460800 if baud == 921600 else baud
+        cmd = build_native_flash_command(
+            flasher_bin=flasher_bin,
+            firmware_bin=firmware_bin,
+            port=port,
+            baud=native_baud,
+            no_reset=no_reset,
+        )
+        print(f"[FLASH] Writing {firmware_bin.name} via native {flasher_bin.name} to {port} @ {native_baud}...")
+        subprocess.run(cmd, check=True)
+        return
 
     cmd = build_esptool_flash_command(
         firmware_bin=firmware_bin,
