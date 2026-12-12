@@ -168,6 +168,7 @@ class TestForge(unittest.TestCase):
                 sha_sidecar = out_archive.with_suffix(".ofpkg.sha256")
                 if sha_sidecar.exists():
                     sha_sidecar.unlink()
+                shutil.rmtree(FORGE_ROOT / ".cache" / "staging" / "velocity-linux-0012-abc1234", ignore_errors=True)
 
     def test_flash_command_supports_no_reset_and_baud(self) -> None:
         fw = Path("/tmp/fake-fw.bin")
@@ -510,6 +511,7 @@ class TestForge(unittest.TestCase):
                     sha_win = win_bundle.with_suffix(".ofpkg.sha256")
                     if sha_win.exists():
                         sha_win.unlink()
+                    shutil.rmtree(FORGE_ROOT / ".cache" / "staging" / "velocity-windows-0012-win1234", ignore_errors=True)
 
 
 if __name__ == "__main__":

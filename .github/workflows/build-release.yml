@@ -289,8 +289,12 @@ jobs:
           if (-not $zip) { throw "Missing -win64.zip bundle" }
           if (-not $exe) { throw "Missing standalone .exe SFX bundle" }
 
-          $stage = Get-ChildItem "$env:GITHUB_WORKSPACE\infra\forge\.cache\staging" -Directory | Select-Object -First 1
-          if (-not $stage) { throw "Missing staging directory for DLL verification" }
+          $stage = Get-ChildItem "$env:GITHUB_WORKSPACE\infra\forge\.cache\staging" -Directory |
+            Where-Object { $_.Name -like "*-windows-*" } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $stage) { throw "Missing Windows staging directory for DLL verification" }
+          Write-Host "Verifying staging dir: $($stage.FullName)"
           foreach ($bin in @("optifi-core-engine.exe", "optifi-flash.exe", "optifi-app-rust.exe")) {
             $binPath = Join-Path $stage.FullName "host\$bin"
             if (-not (Test-Path $binPath)) { throw "Missing expected binary: $binPath" }
@@ -301,6 +305,10 @@ jobs:
             if ($bad) {
               throw "Forbidden unbundled runtime DLL dependency in ${bin}: $($bad.Line -join ', ')"
             }
+          }
+          foreach ($req in @("host\wintun.dll", "host\libusb-1.0.dll", "scripts\flash.ps1", "scripts\launch.ps1")) {
+            $reqPath = Join-Path $stage.FullName $req
+            if (-not (Test-Path $reqPath)) { throw "Missing required staged runtime file: $reqPath" }
           }
 
       - name: Upload Windows artifacts
