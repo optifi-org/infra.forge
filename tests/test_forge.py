@@ -501,6 +501,8 @@ class TestForge(unittest.TestCase):
                     flash_ps1 = (ext_win / "scripts" / "flash.ps1").read_text(encoding="utf-8")
                     launch_ps1 = (ext_win / "scripts" / "launch.ps1").read_text(encoding="utf-8")
                     self.assertIn("optifi-flash.exe", flash_ps1)
+                    self.assertIn("--list-ports", flash_ps1)
+                    self.assertIn("flash.log", flash_ps1)
                     self.assertIn("$LASTEXITCODE", flash_ps1)
                     self.assertIn("WindowsBuiltInRole]::Administrator", launch_ps1)
                     self.assertIn("--oflog", launch_ps1)

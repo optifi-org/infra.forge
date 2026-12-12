@@ -434,13 +434,19 @@ def _write_windows_batch_files(stage_dir: Path, manifest: dict[str, Any]) -> Non
         f"if not exist \"%FLASHER_EXE%\" set \"FLASHER_EXE={flasher_exe}\"\r\n"
         f"set \"FW_BIN=firmware\\{fw_bin}\"\r\n"
         f"if not exist \"%FW_BIN%\" set \"FW_BIN={fw_bin}\"\r\n"
-        "\"%FLASHER_EXE%\" --bin \"%FW_BIN%\" --baud 460800 %*\r\n"
+        "if not exist logs mkdir logs\r\n"
+        "echo [FLASH] Candidate serial ports:\r\n"
+        "\"%FLASHER_EXE%\" --list-ports\r\n"
+        "echo [FLASH] Tip: if auto-sync fails, hold BOOT, tap RST, and pass --no-reset (or --port COMx).\r\n"
+        "\"%FLASHER_EXE%\" --bin \"%FW_BIN%\" --baud 460800 %* 2>&1\r\n"
         "set \"FLASH_RC=%errorlevel%\"\r\n"
         "if %FLASH_RC% neq 0 (\r\n"
         "  echo [FLASH] Native flasher exited with code %FLASH_RC%.\r\n"
         "  pause\r\n"
         "  exit /b %FLASH_RC%\r\n"
         ")\r\n"
+        "echo [FLASH] Complete.\r\n"
+        "if \"%~1\"==\"\" pause\r\n"
     )
 
     cleanup_bat = (

@@ -15,6 +15,9 @@ $Baud = "${BAUD_RATE}"
 
 if (Test-Path $FlasherExe) {
     if ($Baud -eq "921600") { $Baud = "460800" }
+    $LogDir = Join-Path $BundleDir "logs"
+    New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+    $FlashLog = Join-Path $LogDir "flash.log"
     $flashArgs = @("--bin", $FirmwareBin, "--baud", $Baud)
     if (-not [string]::IsNullOrWhiteSpace($Port)) {
         $flashArgs += @("--port", $Port)
@@ -22,11 +25,17 @@ if (Test-Path $FlasherExe) {
     if ($NoReset) {
         $flashArgs += "--no-reset"
     }
-    Write-Host "[FLASH] Flashing ${SERIES_DISPLAY} via native $FlasherExe @ $Baud..." -ForegroundColor Cyan
-    & $FlasherExe @flashArgs
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "[FLASH] Native flasher failed with exit code $LASTEXITCODE."
-        exit $LASTEXITCODE
+    Write-Host "[FLASH] Candidate serial ports:" -ForegroundColor Gray
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $FlasherExe --list-ports 2>&1 | Out-String | Write-Host
+    Write-Host "[FLASH] Flashing ${SERIES_DISPLAY} via native $FlasherExe @ $Baud (log -> $FlashLog)..." -ForegroundColor Cyan
+    & $FlasherExe @flashArgs 2>&1 | Tee-Object -FilePath $FlashLog
+    $flashRc = $LASTEXITCODE
+    $ErrorActionPreference = $prevPref
+    if ($flashRc -ne 0) {
+        Write-Error "[FLASH] Native flasher failed with exit code $flashRc. Hold BOOT, tap RST, and retry with -NoReset (or specify -Port COMx). Log: $FlashLog"
+        exit $flashRc
     }
     Write-Host "[FLASH] Complete." -ForegroundColor Green
     exit 0
