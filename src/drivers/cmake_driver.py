@@ -5,13 +5,70 @@
 from __future__ import annotations
 
 import glob
+import io
 import os
 import shutil
 import subprocess
+import urllib.request
+import zipfile
 from pathlib import Path
 
 from config_loader import ComponentSpec, ForgeContext
 from drivers.base_driver import BaseDriver, BuildArtifactResult
+
+WINTUN_URL = "https://www.wintun.net/builds/wintun-0.14.1.zip"
+
+
+def _resolve_wintun_dll(repo_dir: Path, forge_root: Path, cache_dir: Path) -> Path | None:
+    candidates = [
+        repo_dir / "build" / "wintun.dll",
+        repo_dir / "third-party" / "wintun" / "wintun.dll",
+        forge_root / "third-party" / "wintun" / "wintun.dll",
+        cache_dir / "wintun" / "wintun.dll",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+
+    wintun_cache_dir = cache_dir / "wintun"
+    wintun_cache_dir.mkdir(parents=True, exist_ok=True)
+    cached_dll = wintun_cache_dir / "wintun.dll"
+    print(f"[CMAKE] Downloading Wintun runtime from {WINTUN_URL}...")
+    with urllib.request.urlopen(WINTUN_URL, timeout=60) as resp:
+        data = resp.read()
+    with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+        for member in zf.namelist():
+            if member.replace("\\", "/").endswith("bin/amd64/wintun.dll"):
+                cached_dll.write_bytes(zf.read(member))
+                return cached_dll
+    return None
+
+
+def _resolve_mingw_dll(dll_name: str) -> Path | None:
+    search_dirs: list[Path] = []
+    mingw_prefix = os.environ.get("MINGW_PREFIX")
+    if mingw_prefix:
+        search_dirs.append(Path(mingw_prefix) / "bin")
+    for compiler in ("g++", "gcc"):
+        found = shutil.which(compiler)
+        if found:
+            search_dirs.append(Path(found).resolve().parent)
+    if shutil.which("pkg-config"):
+        res = subprocess.run(
+            ["pkg-config", "--variable=libdir", "libusb-1.0"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        libdir = res.stdout.strip()
+        if libdir:
+            search_dirs.append(Path(libdir).parent / "bin")
+
+    for directory in search_dirs:
+        cand = directory / dll_name
+        if cand.is_file():
+            return cand
+    return None
 
 
 class CmakeDriver(BaseDriver):
@@ -72,29 +129,20 @@ class CmakeDriver(BaseDriver):
                     host_files.append(p)
 
         if ctx.target_os == "windows":
-            wintun_candidates = [
-                repo_dir / "build" / "wintun.dll",
-                repo_dir / "third-party" / "wintun" / "wintun.dll",
-                ctx.forge_root / "third-party" / "wintun" / "wintun.dll",
-            ]
             seen_names = {p.name.lower() for p in host_files}
-            for cand in wintun_candidates:
-                if cand.is_file() and "wintun.dll" not in seen_names:
-                    host_files.append(cand)
+            if "wintun.dll" not in seen_names:
+                wintun_dll = _resolve_wintun_dll(repo_dir, ctx.forge_root, cache_dir)
+                if wintun_dll and wintun_dll.is_file():
+                    host_files.append(wintun_dll)
                     seen_names.add("wintun.dll")
-                    break
 
             for dll_name in ("libusb-1.0.dll",):
                 if dll_name.lower() in seen_names:
                     continue
-                for env_var in ("MINGW_PREFIX",):
-                    prefix = os.environ.get(env_var)
-                    if prefix:
-                        p = Path(prefix) / "bin" / dll_name
-                        if p.is_file():
-                            host_files.append(p)
-                            seen_names.add(dll_name.lower())
-                            break
+                resolved = _resolve_mingw_dll(dll_name)
+                if resolved:
+                    host_files.append(resolved)
+                    seen_names.add(dll_name.lower())
 
         return BuildArtifactResult(
             component_id=comp.component_id,

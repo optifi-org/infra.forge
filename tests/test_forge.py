@@ -360,8 +360,13 @@ class TestForge(unittest.TestCase):
         self.assertEqual(ins_args.port, "/dev/ttyUSB0")
         self.assertIn("nmcli general reload dns-full", cleanup)
 
-        build_args = parser.parse_args(["build", "--series", "velocity", "--standalone", "--no-encrypt"])
+        build_args = parser.parse_args([
+            "build", "--series", "velocity", "--standalone", "--no-encrypt",
+            "--firmware-only", "--prebuilt-firmware-dir", "/tmp/fw"
+        ])
         self.assertTrue(build_args.standalone)
+        self.assertTrue(build_args.firmware_only)
+        self.assertEqual(build_args.prebuilt_firmware_dir, "/tmp/fw")
         sa_args = parser.parse_args(["pack-standalone", "--artifact", "dist/test.ofpkg"])
         self.assertEqual(sa_args.command, "pack-standalone")
         un_args = parser.parse_args(["uninstall", "--purge-logs"])
@@ -460,6 +465,12 @@ class TestForge(unittest.TestCase):
                 self.assertIn("velocity-windows-0001-deadbee/iexpress_build.sed", names)
                 self.assertIn("velocity-windows-0001-deadbee/host/optifi-flash.exe", names)
                 self.assertIn("velocity-windows-0001-deadbee/host/wintun.dll", names)
+                bat_bytes = zf.read("velocity-windows-0001-deadbee/OptiFi-RunAndPlay.bat")
+                self.assertNotIn(b"\r\r\n", bat_bytes)
+                sed_text = zf.read("velocity-windows-0001-deadbee/iexpress_build.sed").decode("ascii")
+                self.assertIn("InsideCompressed=1", sed_text)
+                self.assertIn('="optifi-flash.exe"', sed_text)
+                self.assertNotIn('="host\\optifi-flash.exe"', sed_text)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from config_loader import (  # noqa: E402
     load_forge_context,
 )
 from drivers import get_driver  # noqa: E402
+from drivers.base_driver import BuildArtifactResult  # noqa: E402
 from flasher import detect_serial_port, flash_merged_firmware, wait_for_native_usb  # noqa: E402
 from installer import install_bundle, uninstall_bundle  # noqa: E402
 from oflog_reader import find_latest_oflog, follow_oflog, format_summary_text, read_oflog, to_json_payload  # noqa: E402
@@ -72,14 +73,36 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_prebuilt_firmware(ctx, prebuilt_dir: Path) -> BuildArtifactResult:
+    fw_spec = next((c for c in ctx.components if c.role == "firmware"), None)
+    target = fw_spec.firmware.get("target", "esp32s3") if fw_spec else "esp32s3"
+    expected_name = f"optifi-{ctx.series_name}-{ctx.profile_name}-{target}-v{ctx.version}.bin"
+    merged_bin = prebuilt_dir / expected_name
+    if not merged_bin.is_file():
+        cands = sorted(prebuilt_dir.glob(f"optifi-*{target}*.bin"))
+        if not cands:
+            raise FileNotFoundError(
+                f"Prebuilt merged firmware binary not found in {prebuilt_dir} (expected {expected_name})."
+            )
+        merged_bin = cands[0]
+
+    part_names = ("bootloader.bin", "partition-table.bin", "optifi_firmware.bin")
+    parts = [prebuilt_dir / name for name in part_names if (prebuilt_dir / name).is_file()]
+    return BuildArtifactResult(
+        component_id="firmware_esp32s3",
+        role="firmware",
+        firmware_merged_bin=merged_bin,
+        firmware_parts=parts,
+    )
+
+
 def cmd_build(args: argparse.Namespace) -> int:
+    import shutil
+
     ctx = load_forge_context(FORGE_ROOT, args.series, args.profile, target_os=args.os)
     warnings = validate_context(ctx)
     for w in warnings:
         print(f"[BUILD] WARNING: {w}")
-
-    encrypt = not args.no_encrypt and bool(ctx.packager.get("encrypt", True))
-    passphrase = _resolve_passphrase(ctx.secrets, encrypt, args.key)
 
     component_dirs: dict[str, Path] = {}
     component_shas: dict[str, str] = {}
@@ -92,10 +115,35 @@ def cmd_build(args: argparse.Namespace) -> int:
     cache_dir = FORGE_ROOT / ".cache" / "builds"
     results = []
 
+    if args.firmware_only:
+        fw_out_dir = Path(args.firmware_out_dir).resolve() if args.firmware_out_dir else (FORGE_ROOT / "dist" / "firmware")
+        fw_out_dir.mkdir(parents=True, exist_ok=True)
+        for comp in ctx.components:
+            if comp.role != "firmware":
+                continue
+            driver = get_driver(comp.driver)
+            res = driver.build(ctx, comp, component_dirs[comp.component_id], cache_dir, skip_tests=args.skip_tests)
+            if res.firmware_merged_bin and res.firmware_merged_bin.is_file():
+                shutil.copy2(res.firmware_merged_bin, fw_out_dir / res.firmware_merged_bin.name)
+            for part in res.firmware_parts:
+                if part.is_file():
+                    shutil.copy2(part, fw_out_dir / part.name)
+        print(f"[BUILD] FIRMWARE READY -> {fw_out_dir}")
+        return 0
+
+    encrypt = not args.no_encrypt and bool(ctx.packager.get("encrypt", True))
+    passphrase = _resolve_passphrase(ctx.secrets, encrypt, args.key)
+
     for comp in ctx.components:
-        if args.skip_firmware and comp.role == "firmware":
-            print(f"[BUILD] Skipping firmware component '{comp.component_id}' (--skip-firmware).")
-            continue
+        if comp.role == "firmware":
+            if args.skip_firmware:
+                print(f"[BUILD] Skipping firmware component '{comp.component_id}' (--skip-firmware).")
+                continue
+            if args.prebuilt_firmware_dir:
+                prebuilt_dir = Path(args.prebuilt_firmware_dir).resolve()
+                print(f"[BUILD] Using prebuilt firmware from {prebuilt_dir}")
+                results.append(_load_prebuilt_firmware(ctx, prebuilt_dir))
+                continue
         driver = get_driver(comp.driver)
         res = driver.build(ctx, comp, component_dirs[comp.component_id], cache_dir, skip_tests=args.skip_tests)
         results.append(res)
@@ -310,6 +358,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--format", default=None, choices=["ofpkg", "7z"])
     p_build.add_argument("--fetch", action="store_true", help="Clone/update component repos from GitHub into .work/")
     p_build.add_argument("--skip-firmware", action="store_true")
+    p_build.add_argument("--firmware-only", action="store_true", help="Build only ESP32-S3 firmware binary + parts")
+    p_build.add_argument("--firmware-out-dir", default=None, help="Output directory for --firmware-only artifacts")
+    p_build.add_argument("--prebuilt-firmware-dir", default=None, help="Reuse prebuilt ESP32-S3 firmware directory instead of invoking ESP-IDF")
     p_build.add_argument("--skip-tests", action="store_true")
     p_build.add_argument("--no-encrypt", action="store_true")
     p_build.add_argument("--key", default=None)

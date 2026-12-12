@@ -327,6 +327,50 @@ __OPTIFI_ARCHIVE_BELOW__
     return header.encode("utf-8")
 
 
+def _render_iexpress_sed(
+    source_dir: Path,
+    target_exe: Path,
+    file_names: list[str],
+    display_name: str,
+) -> bytes:
+    file_entries = "\r\n".join(f'FILE{idx}="{name}"' for idx, name in enumerate(file_names))
+    file_refs = "\r\n".join(f"%FILE{idx}%=" for idx in range(len(file_names)))
+    sed_text = (
+        "[Version]\r\n"
+        "Class=IEXPRESS\r\n"
+        "SEDVersion=3\r\n"
+        "[Options]\r\n"
+        "PackagePurpose=InstallApp\r\n"
+        "ShowInstallProgramWindow=0\r\n"
+        "HideExtractAnimation=0\r\n"
+        "UseLongFileName=1\r\n"
+        "InsideCompressed=1\r\n"
+        "CAB_FixedSize=0\r\n"
+        "CAB_ResvCodeSigning=0\r\n"
+        "RebootMode=N\r\n"
+        "InstallPrompt=%InstallPrompt%\r\n"
+        "DisplayLicense=%DisplayLicense%\r\n"
+        "FinishMessage=%FinishMessage%\r\n"
+        f"TargetName={target_exe}\r\n"
+        f"FriendlyName={display_name}\r\n"
+        "AppLaunched=cmd.exe /c OptiFi-RunAndPlay.bat\r\n"
+        "PostInstallCmd=<None>\r\n"
+        "AdminQuietInstCmd=\r\n"
+        "UserQuietInstCmd=\r\n"
+        "SourceFiles=SourceFiles\r\n"
+        "[Strings]\r\n"
+        "InstallPrompt=\r\n"
+        "DisplayLicense=\r\n"
+        "FinishMessage=\r\n"
+        f"{file_entries}\r\n"
+        "[SourceFiles]\r\n"
+        f"SourceFiles0={source_dir}\r\n"
+        "[SourceFiles0]\r\n"
+        f"{file_refs}\r\n"
+    )
+    return sed_text.encode("ascii", errors="replace")
+
+
 def _write_windows_batch_files(stage_dir: Path, manifest: dict[str, Any]) -> None:
     entry = manifest.get("entry", {})
     engine_exe = entry.get("engine", "optifi-core-engine.exe")
@@ -389,52 +433,23 @@ def _write_windows_batch_files(stage_dir: Path, manifest: dict[str, Any]) -> Non
         "ipconfig /flushdns >nul 2>&1\r\n"
     )
 
-    (stage_dir / "OptiFi-RunAndPlay.bat").write_text(run_bat, encoding="utf-8")
-    (stage_dir / "OptiFi-Flash.bat").write_text(flash_bat, encoding="utf-8")
-    (stage_dir / "OptiFi-Cleanup.bat").write_text(cleanup_bat, encoding="utf-8")
+    (stage_dir / "OptiFi-RunAndPlay.bat").write_bytes(run_bat.encode("ascii", errors="replace"))
+    (stage_dir / "OptiFi-Flash.bat").write_bytes(flash_bat.encode("ascii", errors="replace"))
+    (stage_dir / "OptiFi-Cleanup.bat").write_bytes(cleanup_bat.encode("ascii", errors="replace"))
 
-    # Render an IExpress v3 SED directive for single-EXE compilation on Windows.
-    files_list = sorted(
-        p.relative_to(stage_dir).as_posix().replace("/", "\\")
+    flat_names = sorted(
+        p.name
         for p in stage_dir.rglob("*")
-        if p.is_file()
+        if p.is_file() and p.parent.name in (stage_dir.name, "host", "firmware")
     )
-    file_entries = "\n".join(f'FILE{idx}="{rel}"' for idx, rel in enumerate(files_list))
-    file_refs = "\n".join(f"%FILE{idx}%=" for idx in range(len(files_list)))
-    sed_text = (
-        "[Version]\r\n"
-        "Class=IEXPRESS\r\n"
-        "SEDVersion=3\r\n"
-        "[Options]\r\n"
-        "PackagePurpose=InstallApp\r\n"
-        "ShowInstallProgramWindow=1\r\n"
-        "HideExtractAnimation=0\r\n"
-        "UseLongFileName=1\r\n"
-        "InsideCompressed=0\r\n"
-        "CAB_FixedSize=0\r\n"
-        "CAB_ResvCodeSigning=0\r\n"
-        "RebootMode=N\r\n"
-        "InstallPrompt=%InstallPrompt%\r\n"
-        "DisplayLicense=%DisplayLicense%\r\n"
-        "FinishMessage=%FinishMessage%\r\n"
-        f"TargetName={artifact_id}.exe\r\n"
-        f"FriendlyName={display_name}\r\n"
-        "AppLaunched=cmd.exe /c OptiFi-RunAndPlay.bat\r\n"
-        "PostInstallCmd=<None>\r\n"
-        "AdminQuietInstCmd=\r\n"
-        "UserQuietInstCmd=\r\n"
-        "SourceFiles=SourceFiles\r\n"
-        "[Strings]\r\n"
-        "InstallPrompt=\r\n"
-        "DisplayLicense=\r\n"
-        "FinishMessage=\r\n"
-        f"{file_entries}\r\n"
-        "[SourceFiles]\r\n"
-        f"SourceFiles0={stage_dir}\r\n"
-        "[SourceFiles0]\r\n"
-        f"{file_refs}\r\n"
+    (stage_dir / "iexpress_build.sed").write_bytes(
+        _render_iexpress_sed(
+            source_dir=stage_dir,
+            target_exe=Path(f"{artifact_id}.exe"),
+            file_names=flat_names,
+            display_name=display_name,
+        )
     )
-    (stage_dir / "iexpress_build.sed").write_text(sed_text, encoding="utf-8")
 
 
 def package_standalone_bundle(
@@ -446,11 +461,13 @@ def package_standalone_bundle(
     out_dir.mkdir(parents=True, exist_ok=True)
     target_os = manifest.get("os", "linux")
     artifact_id = manifest.get("artifact_id", "optifi-bundle")
+    display_name = manifest.get("display_name", "OptiFi Bridge")
     outputs: list[Path] = []
 
     if target_os == "windows":
         with tempfile.TemporaryDirectory(prefix="optifi_win_sa_") as tmp:
-            work = Path(tmp) / artifact_id
+            tmp_path = Path(tmp)
+            work = tmp_path / artifact_id
             shutil.copytree(stage_dir, work)
             _write_windows_batch_files(work, manifest)
 
@@ -464,17 +481,31 @@ def package_standalone_bundle(
             outputs.append(zip_path)
 
             if os.name == "nt" and shutil.which("iexpress.exe"):
-                sed_file = work / "iexpress_build.sed"
-                subprocess.run(["iexpress.exe", "/N", str(sed_file)], cwd=work, check=True)
-                exe_path = work / f"{artifact_id}.exe"
+                flat_dir = tmp_path / "iexpress_flat"
+                flat_dir.mkdir(parents=True, exist_ok=True)
+                flat_files: list[str] = []
+                for p in sorted(work.rglob("*")):
+                    if p.is_file() and p.name != "iexpress_build.sed":
+                        if p.parent.name in (work.name, "host", "firmware"):
+                            shutil.copy2(p, flat_dir / p.name)
+                            flat_files.append(p.name)
+                exe_path = out_dir / f"{artifact_id}.exe"
+                sed_file = flat_dir / "iexpress_build.sed"
+                sed_file.write_bytes(
+                    _render_iexpress_sed(
+                        source_dir=flat_dir,
+                        target_exe=exe_path,
+                        file_names=sorted(set(flat_files)),
+                        display_name=display_name,
+                    )
+                )
+                subprocess.run(["iexpress.exe", "/N", "/Q", str(sed_file)], cwd=flat_dir, check=True)
                 if exe_path.exists():
-                    dst_exe = out_dir / exe_path.name
-                    shutil.copy2(exe_path, dst_exe)
-                    dst_exe.with_suffix(".exe.sha256").write_text(
-                        f"{_sha256_file(dst_exe)}  {dst_exe.name}\n",
+                    exe_path.with_suffix(".exe.sha256").write_text(
+                        f"{_sha256_file(exe_path)}  {exe_path.name}\n",
                         encoding="utf-8",
                     )
-                    outputs.append(dst_exe)
+                    outputs.append(exe_path)
         return outputs
 
     # Linux single-file self-extracting .run executable
