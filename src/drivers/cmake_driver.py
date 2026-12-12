@@ -109,12 +109,40 @@ class CmakeDriver(BaseDriver):
         if shutil.which("ninja"):
             cmake_args.extend(["-G", "Ninja"])
 
+        if ctx.target_os == "windows":
+            mingw_prefix = os.environ.get("MINGW_PREFIX")
+            if mingw_prefix:
+                gcc_exe = Path(mingw_prefix) / "bin" / "gcc.exe"
+                gxx_exe = Path(mingw_prefix) / "bin" / "g++.exe"
+                if gcc_exe.is_file() and gxx_exe.is_file():
+                    cmake_args.extend([
+                        f"-DCMAKE_C_COMPILER={gcc_exe.as_posix()}",
+                        f"-DCMAKE_CXX_COMPILER={gxx_exe.as_posix()}",
+                    ])
+
         print(f"[CMAKE] Configuring {comp.component_id} ({build_type})...")
         subprocess.run(cmake_args, check=True)
 
         jobs = str(os.cpu_count() or 4)
         print(f"[CMAKE] Building {comp.component_id}...")
         subprocess.run(["cmake", "--build", str(build_dir), "--parallel", jobs], check=True)
+
+        staged_win_dlls: list[Path] = []
+        if ctx.target_os == "windows":
+            wintun_dll = _resolve_wintun_dll(repo_dir, ctx.forge_root, cache_dir)
+            if wintun_dll and wintun_dll.is_file():
+                dst_wintun = build_dir / "wintun.dll"
+                if wintun_dll.resolve() != dst_wintun.resolve():
+                    shutil.copy2(wintun_dll, dst_wintun)
+                staged_win_dlls.append(dst_wintun)
+
+            for dll_name in ("libusb-1.0.dll",):
+                resolved = _resolve_mingw_dll(dll_name)
+                if resolved and resolved.is_file():
+                    dst_dll = build_dir / dll_name
+                    if resolved.resolve() != dst_dll.resolve():
+                        shutil.copy2(resolved, dst_dll)
+                    staged_win_dlls.append(dst_dll)
 
         if not skip_tests:
             print(f"[CMAKE] Running CTest for {comp.component_id}...")
@@ -128,21 +156,11 @@ class CmakeDriver(BaseDriver):
                 if p.is_file():
                     host_files.append(p)
 
-        if ctx.target_os == "windows":
-            seen_names = {p.name.lower() for p in host_files}
-            if "wintun.dll" not in seen_names:
-                wintun_dll = _resolve_wintun_dll(repo_dir, ctx.forge_root, cache_dir)
-                if wintun_dll and wintun_dll.is_file():
-                    host_files.append(wintun_dll)
-                    seen_names.add("wintun.dll")
-
-            for dll_name in ("libusb-1.0.dll",):
-                if dll_name.lower() in seen_names:
-                    continue
-                resolved = _resolve_mingw_dll(dll_name)
-                if resolved:
-                    host_files.append(resolved)
-                    seen_names.add(dll_name.lower())
+        seen_names = {p.name.lower() for p in host_files}
+        for dll in staged_win_dlls:
+            if dll.is_file() and dll.name.lower() not in seen_names:
+                host_files.append(dll)
+                seen_names.add(dll.name.lower())
 
         return BuildArtifactResult(
             component_id=comp.component_id,

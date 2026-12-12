@@ -236,6 +236,7 @@ jobs:
           path: prebuilt-firmware
 
       - name: Setup MSYS2 UCRT64 (GCC, CMake, Ninja, libusb)
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -253,9 +254,15 @@ jobs:
       - name: Run Forge tests & build Windows standalone bundle
         shell: pwsh
         run: |
-          $env:MINGW_PREFIX = "C:\msys64\ucrt64"
-          $env:PKG_CONFIG_PATH = "C:\msys64\ucrt64\lib\pkgconfig"
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $msysRoot = "${{ steps.msys2.outputs.msys2-location }}"
+          $ucrtRoot = "$msysRoot\ucrt64"
+          if (-not (Test-Path "$ucrtRoot\bin\g++.exe")) { throw "Missing UCRT64 g++.exe at $ucrtRoot\bin" }
+          if (-not (Test-Path "$ucrtRoot\include\libusb-1.0\libusb.h")) { throw "Missing libusb.h at $ucrtRoot\include\libusb-1.0" }
+          if (-not (Test-Path "$ucrtRoot\bin\libusb-1.0.dll")) { throw "Missing libusb-1.0.dll at $ucrtRoot\bin" }
+
+          $env:MINGW_PREFIX = $ucrtRoot
+          $env:PKG_CONFIG_PATH = "$ucrtRoot\lib\pkgconfig"
+          $env:PATH = "$ucrtRoot\bin;$env:PATH"
           $env:RUSTFLAGS = "-C target-feature=+crt-static"
 
           Set-Location "$env:GITHUB_WORKSPACE\infra\forge"
@@ -270,7 +277,8 @@ jobs:
       - name: Verify Windows binaries, DLLs & standalone outputs
         shell: pwsh
         run: |
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $ucrtRoot = "${{ steps.msys2.outputs.msys2-location }}\ucrt64"
+          $env:PATH = "$ucrtRoot\bin;$env:PATH"
           $distDir = "$env:GITHUB_WORKSPACE\infra\forge\dist"
           Get-ChildItem $distDir | Format-Table Name, Length
           $zip = Get-ChildItem "$distDir\*-win64.zip" | Select-Object -First 1
@@ -279,12 +287,13 @@ jobs:
           if (-not $exe) { throw "Missing standalone .exe SFX bundle" }
 
           $stage = Get-ChildItem "$env:GITHUB_WORKSPACE\infra\forge\.cache\staging\*" | Select-Object -First 1
-          Write-Host "=== PE DLL Imports: optifi-core-engine.exe ==="
-          & objdump -p "$($stage.FullName)\host\optifi-core-engine.exe" | Select-String "DLL Name:"
-          Write-Host "=== PE DLL Imports: optifi-flash.exe ==="
-          & objdump -p "$($stage.FullName)\host\optifi-flash.exe" | Select-String "DLL Name:"
-          Write-Host "=== PE DLL Imports: optifi-app-rust.exe ==="
-          & objdump -p "$($stage.FullName)\host\optifi-app-rust.exe" | Select-String "DLL Name:"
+          foreach ($bin in @("optifi-core-engine.exe", "optifi-flash.exe", "optifi-app-rust.exe")) {
+            $binPath = Join-Path $stage.FullName "host\$bin"
+            if (Test-Path $binPath) {
+              Write-Host "=== PE DLL Imports: $bin ==="
+              & objdump -p $binPath | Select-String "DLL Name:"
+            }
+          }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

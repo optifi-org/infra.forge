@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
@@ -418,17 +419,19 @@ class TestForge(unittest.TestCase):
             run_file = out_files[0]
             self.assertEqual(run_file.name, "velocity-linux-0001-deadbee.run")
             self.assertTrue(run_file.with_suffix(".run.sha256").exists())
+            self.assertTrue(run_file.read_bytes().startswith(b"#!/bin/sh"))
 
-            help_res = subprocess.run([str(run_file), "--help"], capture_output=True, text=True, check=True)
-            self.assertIn("Run and Play", help_res.stdout)
-            inspect_res = subprocess.run([str(run_file), "--inspect"], capture_output=True, text=True, check=True)
-            self.assertEqual(json.loads(inspect_res.stdout)["artifact_id"], "velocity-linux-0001-deadbee")
+            if os.name != "nt":
+                help_res = subprocess.run([str(run_file), "--help"], capture_output=True, text=True, check=True)
+                self.assertIn("Run and Play", help_res.stdout)
+                inspect_res = subprocess.run([str(run_file), "--inspect"], capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(inspect_res.stdout)["artifact_id"], "velocity-linux-0001-deadbee")
 
-            ext_dir = root / "extracted"
-            subprocess.run([str(run_file), "--extract-dir", str(ext_dir)], check=True)
-            self.assertEqual((ext_dir / "host" / "optifi-flash").read_bytes(), b"FLS")
-            self.assertTrue((ext_dir / "install" / "optifi-cleanup.sh").exists())
-            self.assertTrue((ext_dir / "install" / "optifi-engine.service").exists())
+                ext_dir = root / "extracted"
+                subprocess.run([str(run_file), "--extract-dir", str(ext_dir)], check=True)
+                self.assertEqual((ext_dir / "host" / "optifi-flash").read_bytes(), b"FLS")
+                self.assertTrue((ext_dir / "install" / "optifi-cleanup.sh").exists())
+                self.assertTrue((ext_dir / "install" / "optifi-engine.service").exists())
 
             # Windows portable zip + batch + IExpress directive generation
             stage_win = root / "stage_win"

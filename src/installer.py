@@ -123,10 +123,10 @@ def render_systemd_service(
     engine_name: str,
     log_dir: Path,
 ) -> str:
-    engine_bin = shlex.quote(str(install_root / "bin" / engine_name))
-    cleanup_bin = shlex.quote(str(install_root / "bin" / "optifi-cleanup.sh"))
-    oflog_path = shlex.quote(str(log_dir / "session.oflog"))
-    engine_log = str(log_dir / "engine.log")
+    engine_bin = shlex.quote((install_root / "bin" / engine_name).as_posix())
+    cleanup_bin = shlex.quote((install_root / "bin" / "optifi-cleanup.sh").as_posix())
+    oflog_path = shlex.quote((log_dir / "session.oflog").as_posix())
+    engine_log = (log_dir / "engine.log").as_posix()
     return (
         "[Unit]\n"
         "Description=OptiFi Hardware USB Bridge Engine\n"
@@ -167,7 +167,7 @@ def render_udev_rule(
 
 
 def render_ui_launcher(install_root: Path, app_name: str) -> str:
-    app_bin = shlex.quote(str(install_root / "bin" / app_name))
+    app_bin = shlex.quote((install_root / "bin" / app_name).as_posix())
     return (
         "#!/usr/bin/env bash\n"
         f'exec {app_bin} "$@"\n'
@@ -180,7 +180,7 @@ def render_desktop_entry(launcher_path: Path, series_display: str = "OptiFi Cont
         "Type=Application\n"
         f"Name={series_display}\n"
         "Comment=OptiFi ESP32-S3 Hardware USB Wi-Fi Bridge Control\n"
-        f"Exec={launcher_path}\n"
+        f"Exec={launcher_path.as_posix()}\n"
         "Terminal=false\n"
         "Categories=Network;Utility;\n"
     )
