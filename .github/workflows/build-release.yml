@@ -235,17 +235,17 @@ jobs:
           name: optifi-firmware-${{ env.SERIES }}-${{ env.PROFILE }}
           path: prebuilt-firmware
 
-      - name: Setup MSYS2 MinGW64 (GCC, CMake, Ninja, libusb)
+      - name: Setup MSYS2 UCRT64 (GCC, CMake, Ninja, libusb)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
-          update: false
+          msystem: UCRT64
+          update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-libusb
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libusb
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -253,9 +253,9 @@ jobs:
       - name: Run Forge tests & build Windows standalone bundle
         shell: pwsh
         run: |
-          $env:MINGW_PREFIX = "C:\msys64\mingw64"
-          $env:PKG_CONFIG_PATH = "C:\msys64\mingw64\lib\pkgconfig"
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          $env:MINGW_PREFIX = "C:\msys64\ucrt64"
+          $env:PKG_CONFIG_PATH = "C:\msys64\ucrt64\lib\pkgconfig"
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
           $env:RUSTFLAGS = "-C target-feature=+crt-static"
 
           Set-Location "$env:GITHUB_WORKSPACE\infra\forge"
@@ -270,7 +270,7 @@ jobs:
       - name: Verify Windows binaries, DLLs & standalone outputs
         shell: pwsh
         run: |
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
           $distDir = "$env:GITHUB_WORKSPACE\infra\forge\dist"
           Get-ChildItem $distDir | Format-Table Name, Length
           $zip = Get-ChildItem "$distDir\*-win64.zip" | Select-Object -First 1
