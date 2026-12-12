@@ -61,7 +61,12 @@ def write_firmware_override_header(ctx: ForgeContext, override_dir: Path) -> Pat
     return header_path
 
 
-def _should_reset_build_dir(build_dir: Path, override_dir: Path, sdk_override: Path, new_sdk_text: str) -> bool:
+def _should_reset_build_dir(
+    build_dir: Path,
+    override_dir: Path,
+    combined_stamp: Path,
+    new_combined_text: str,
+) -> bool:
     cache_file = build_dir / "CMakeCache.txt"
     if build_dir.exists() and not cache_file.exists():
         return True
@@ -72,7 +77,7 @@ def _should_reset_build_dir(build_dir: Path, override_dir: Path, sdk_override: P
         expected_dir = f"OPTIFI_OVERRIDE_DIR:UNINITIALIZED={override_dir}"
         if expected_dir not in cache_text and f"OPTIFI_OVERRIDE_DIR:PATH={override_dir}" not in cache_text:
             return True
-    if sdk_override.exists() and sdk_override.read_text(encoding="utf-8") != new_sdk_text:
+    if not combined_stamp.exists() or combined_stamp.read_text(encoding="utf-8") != new_combined_text:
         return True
     return False
 
@@ -100,31 +105,39 @@ class EspIdfDriver(BaseDriver):
         build_dir = comp_cache / ctx.series_name / ctx.profile_name
         override_dir = comp_cache / f"overrides_{ctx.series_name}_{ctx.profile_name}"
         sdk_override = comp_cache / f"sdkconfig.{ctx.series_name}.{ctx.profile_name}"
+        combined_stamp = comp_cache / f"sdkconfig_stamp.{ctx.series_name}.{ctx.profile_name}"
 
+        defaults_base = repo_dir / "sdkconfig.defaults"
+        base_text = defaults_base.read_text(encoding="utf-8") if defaults_base.exists() else ""
         overrides = list(ctx.profile.get("sdkconfig_overrides", []))
         new_sdk_text = "\n".join(overrides) + ("\n" if overrides else "")
+        new_combined_text = base_text + "\n# --- profile ---\n" + new_sdk_text
 
-        if _should_reset_build_dir(build_dir, override_dir, sdk_override, new_sdk_text):
+        if _should_reset_build_dir(build_dir, override_dir, combined_stamp, new_combined_text):
             shutil.rmtree(build_dir, ignore_errors=True)
 
         build_dir.mkdir(parents=True, exist_ok=True)
         write_firmware_override_header(ctx, override_dir)
 
-        defaults_base = repo_dir / "sdkconfig.defaults"
         sdk_override.parent.mkdir(parents=True, exist_ok=True)
         sdk_override.write_text(new_sdk_text, encoding="utf-8")
+        combined_stamp.write_text(new_combined_text, encoding="utf-8")
 
         target = comp.firmware.get("target", "esp32s3")
         flash_size = comp.firmware.get("flash_size", "8MB")
         flash_mode = comp.firmware.get("flash_mode", "dio")
 
-        cmake_defs: list[str] = [f"-DOPTIFI_OVERRIDE_DIR={override_dir}"]
+        sdkconfig_path = build_dir / "sdkconfig"
+        cmake_defs: list[str] = [
+            f"-DOPTIFI_OVERRIDE_DIR={override_dir}",
+            f"-DSDKCONFIG={sdkconfig_path}",
+        ]
 
         merged_name = f"optifi-{ctx.series_name}-{ctx.profile_name}-{target}-v{ctx.version}.bin"
         merged_bin = build_dir / merged_name
 
         sdkconfig_defaults = f"{defaults_base};{sdk_override}"
-        needs_set_target = not (build_dir / "sdkconfig").exists()
+        needs_set_target = not sdkconfig_path.exists()
 
         if ctx.target_os == "windows":
             export_ps1 = idf_path / "export.ps1"
